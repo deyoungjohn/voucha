@@ -1,0 +1,20 @@
+{
+  "name": "voucha",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Autonomous Solana smart-money veracity agent and copy-trade gate powered by CoinGecko Solana wallet endpoints.",
+  "engines": {
+    "node": ">=18.20.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present",
+    "clean": "npm run clean --workspaces --if-present"
+  }
+}
