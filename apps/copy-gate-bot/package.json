@@ -1,0 +1,22 @@
+{
+  "name": "@voucha/copy-gate-bot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "description": "Reference autonomous Solana copy-trade filter bot consuming Voucha over MCP and x402.",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "@voucha/core": "*",
+    "@voucha/mcp": "*",
+    "@voucha/solana": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "vitest run",
+    "demo": "node dist/demo.js",
+    "clean": "rm -rf dist"
+  }
+}
