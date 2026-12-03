@@ -1,0 +1,80 @@
+import { NextRequest, NextResponse } from "next/server";
+import { formatGroundedForensicReport } from "@voucha/mcp";
+import {
+  encodeSolanaMemoReceipt,
+  verifyX402Payment,
+  type SolanaX402Network,
+} from "@voucha/solana";
+import { resolveWalletAudit } from "@/lib/showcase";
+
+const consumedX402Signatures = new Set<string>();
+
+export async function GET(
+  request: NextRequest,
+  context: { params: { wallet: string } },
+) {
+  const wallet = context.params.wallet?.trim();
+  if (!wallet || wallet.length < 32 || wallet.length > 64) {
+    return NextResponse.json(
+      { error: "Invalid Solana wallet address." },
+      { status: 400 },
+    );
+  }
+
+  const x402Enabled = process.env.X402_ENABLED === "true";
+  const x402Network = (process.env.X402_NETWORK ?? "solana-devnet") as SolanaX402Network;
+  const payToAddress =
+    process.env.X402_PAY_TO_ADDRESS ?? "VouchaTreasury111111111111111111111111111111";
+  const priceUsdc = Number(process.env.X402_PRICE_USDC ?? "0.01");
+
+  const paymentCheck = await verifyX402Payment({
+    paymentHeader: request.headers.get("x-payment"),
+    config: {
+      enabled: x402Enabled,
+      payToAddress,
+      priceUsdc: Number.isFinite(priceUsdc) ? priceUsdc : 0.01,
+      network: x402Network,
+    },
+    resourceUrl: request.url,
+    consumedSignatures: consumedX402Signatures,
+  });
+
+  if (!paymentCheck.allowed) {
+    return NextResponse.json(paymentCheck.challengeBody, {
+      status: 402,
+      headers: paymentCheck.headers,
+    });
+  }
+
+  const latencyParam = Number(request.nextUrl.searchParams.get("latency") ?? "5");
+  const userCopyLatencySec =
+    Number.isFinite(latencyParam) && latencyParam > 0 && latencyParam <= 300
+      ? latencyParam
+      : 5;
+
+  try {
+    const { audit, mode } = await resolveWalletAudit(wallet, userCopyLatencySec);
+    const { memoText, receiptHash } = encodeSolanaMemoReceipt(audit);
+    const groundedReport = formatGroundedForensicReport(audit);
+
+    return NextResponse.json(
+      {
+        mode,
+        paymentMode: paymentCheck.mode,
+        audit,
+        memoReceipt: memoText,
+        receiptHash,
+        groundedReport,
+      },
+      {
+        status: 200,
+        headers: paymentCheck.headers,
+      },
+    );
+  } catch (err) {
+    return NextResponse.json(
+      { error: (err as Error).message },
+      { status: 500 },
+    );
+  }
+}
