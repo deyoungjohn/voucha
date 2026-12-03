@@ -1,0 +1,29 @@
+{
+  "name": "@voucha/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "voucha-mcp": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "description": "Grounded Voucha MCP server exposing Solana smart-money veracity auditing, copy-trade gating, and attestation verification.",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.20.0",
+    "@voucha/core": "*",
+    "zod": "^3.23.8"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "vitest run",
+    "clean": "rm -rf dist"
+  }
+}
