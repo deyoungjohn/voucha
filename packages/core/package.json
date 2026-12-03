@@ -3,10 +3,20 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "description": "CoinGecko Solana wallet client, RPC fallback, and deterministic Dual-Gate Engine (ORPR + Copy-Window).",
   "scripts": {
-    "typecheck": "node -e \"console.log('@voucha/core typecheck ready (Phase 0 scaffold)')\"",
-    "test": "node -e \"console.log('@voucha/core test runner ready (Phase 0 scaffold)')\"",
-    "build": "node -e \"console.log('@voucha/core build ready (Phase 0 scaffold)')\""
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "vitest run",
+    "clean": "rm -rf dist",
+    "smoke": "node dist/scripts/smoke.js"
   }
 }
