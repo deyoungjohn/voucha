@@ -1,0 +1,25 @@
+{
+  "name": "@voucha/solana",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "description": "Solana Memo attestations, Solana Actions/Blinks payloads, and x402 USDC pay-per-audit gate for Voucha.",
+  "dependencies": {
+    "@solana/web3.js": "^1.95.8",
+    "@voucha/core": "*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "test": "vitest run",
+    "clean": "rm -rf dist"
+  }
+}
