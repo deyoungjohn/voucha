@@ -486,18 +486,28 @@ export class CoinGeckoSolanaClient {
     const topTokensLimit = options.topTokensLimit ?? 4;
     const perPage = options.perPage ?? 300;
 
+    // Default to CoinGecko's maximum 30-day window (29d 23h) when from/to are omitted
+    // rather than CoinGecko's 7-day default, maximizing transfer/trade provenance coverage.
+    let windowFrom = options.from;
+    let windowTo = options.to;
+    if (!windowFrom && !windowTo) {
+      const nowMs = Date.now();
+      windowTo = new Date(nowMs).toISOString().slice(0, 16);
+      windowFrom = new Date(nowMs - (29 * 24 + 23) * 60 * 60 * 1000).toISOString().slice(0, 16);
+    }
+
     const [balancesRes, pnlRes, transfersRes, tradesRes] = await Promise.all([
       this.getWalletBalances(walletAddress, { perPage: Math.min(perPage, 100) }),
       this.getWalletPnl(walletAddress, { sort: "realized_pnl_usd_desc", perPage }),
       this.getWalletTransfers(walletAddress, {
-        from: options.from,
-        to: options.to,
+        from: windowFrom,
+        to: windowTo,
         maxPages: maxTransferPages,
         perPage,
       }),
       this.getWalletTrades(walletAddress, {
-        from: options.from,
-        to: options.to,
+        from: windowFrom,
+        to: windowTo,
         includeAnomalous: true,
         maxPages: maxTradePages,
         perPage,
