@@ -1,5 +1,6 @@
 import Link from "next/link";
 import React from "react";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface AppShellProps {
   activePath: "/app";
@@ -8,7 +9,7 @@ interface AppShellProps {
 
 /**
  * In-app shell for `/app` and future application routes.
- * Renders compact navigation with logo mark only (no wordmark) and NO site footer.
+ * Renders compact navigation with logo mark only (no wordmark), ThemeToggle, and NO site footer.
  */
 export function AppShell({ activePath, children }: AppShellProps) {
   return (
@@ -35,6 +36,7 @@ export function AppShell({ activePath, children }: AppShellProps) {
             <Link href="/docs" className="nav-link">
               Docs
             </Link>
+            <ThemeToggle variant="circle" start="top-right" />
           </div>
         </div>
       </header>

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import React from "react";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface ExternalShellProps {
   activePath: "/" | "/user-guide" | "/docs";
@@ -31,6 +32,7 @@ export function ExternalShell({ activePath, children }: ExternalShellProps) {
             </nav>
           </div>
           <div className="header-actions">
+            <ThemeToggle variant="circle" start="top-right" />
             <Link href="/app" className="btn btn-primary btn-sm">
               Launch App
             </Link>
