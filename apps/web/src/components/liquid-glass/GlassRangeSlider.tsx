@@ -14,26 +14,27 @@ import { useGlassCanvas } from "./controls/glass/useGlassCanvas";
 import { useElementSize, useSyncedState } from "./controls/shared";
 
 export interface GlassRangeSliderProps {
-  value: number;
-  onChange: (value: number) => void;
+  value?: number;
+  onChange?: (value: number) => void;
   min?: number;
   max?: number;
   step?: number;
   label?: string;
   valueLabel?: string;
   color?: string;
-  size?: "sm" | "md";
+  size?: "sm" | "md" | "lg" | "xl";
 }
 
+// Official Liquid Glass RangeSlider design units
 const TRACK = 32;
 const LENS = { w: 245, h: 120 };
 const REST = { w: 132, h: 68 };
 const PRESS_LEAD = 22;
 const MARGIN = { x: 80, top: 80, bottom: 220 };
-const TRACK_HEIGHTS = { sm: 8, md: 11 };
+const TRACK_HEIGHTS = { sm: 8, md: 12, lg: 18, xl: 26 };
 
 export function GlassRangeSlider({
-  value,
+  value = 50,
   onChange,
   min = 0,
   max = 100,
@@ -41,14 +42,14 @@ export function GlassRangeSlider({
   label,
   valueLabel,
   color = "#5e6ad2",
-  size = "sm",
+  size = "md",
 }: GlassRangeSliderProps) {
   const [current, setCurrent] = useSyncedState(value, onChange);
   const [areaRef, { width: areaW }] = useElementSize<HTMLDivElement>();
 
   const unit = TRACK_HEIGHTS[size] / TRACK;
   const length = Math.max(areaW / unit, 1);
-  const areaH = REST.h * unit + 10;
+  const areaH = REST.h * unit + 8;
   const fraction = max > min ? saturate((current - min) / (max - min)) : 0;
 
   const sim = useRef({
@@ -62,6 +63,7 @@ export function GlassRangeSlider({
     id: number;
     startX: number;
     startFraction: number;
+    before: number;
     moved: boolean;
   } | null>(null);
 
@@ -113,53 +115,65 @@ export function GlassRangeSlider({
         length: areaW,
         height: TRACK * unit,
         fillEnd: (MARGIN.x + s.value.x * length) * unit,
-        track: "rgba(255, 255, 255, 0.16)",
+        track: tokens.track,
         accent: color ?? tokens.accent,
-        fillOpacity: 1,
       });
       const { lens, x } = glassCenter();
       return {
         ...lens,
         x: MARGIN.x + x,
         y: MARGIN.top,
-        stretchX: 1 + s.stretch,
-        stretchY: 1 - s.stretch * 0.5,
-        shiftX: 0,
+        stretchX: 1 + Math.abs(s.stretch),
+        stretchY: 1 - Math.abs(s.stretch) * 0.45,
+        shiftX: s.stretch * -60,
         frostCenter: "#ffffff",
         frostEdge: "#e9ebef",
       };
     },
   });
 
-  const snap = (frac: number) => {
-    const raw = min + saturate(frac) * (max - min);
-    const stepped = Math.round((raw - min) / step) * step + min;
-    const clamped = Math.min(max, Math.max(min, Number(stepped.toFixed(4))));
-    setCurrent(clamped);
+  const setFraction = (f: number) => {
+    const raw = min + saturate(f) * (max - min);
+    const snapped = Math.round(raw / step) * step;
+    setCurrent(Math.min(max, Math.max(min, Number(snapped.toFixed(4)))));
   };
+
+  const localX = (e: PointerEvent<HTMLDivElement>) =>
+    e.clientX - e.currentTarget.getBoundingClientRect().left;
 
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || drag.current) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    const frac = rect.width > 0 ? saturate((e.clientX - rect.left) / rect.width) : 0;
     sim.current.pressed = true;
-    drag.current = { id: e.pointerId, startX: e.clientX, startFraction: frac, moved: false };
-    snap(frac);
+    const x = localX(e);
+    const { lens, x: gx } = glassCenter();
+    let start = fraction;
+    if (areaW > 0 && Math.abs(x / unit - gx) > lens.hx + 8) {
+      start = x / areaW;
+      setFraction(start);
+    }
+    drag.current = {
+      id: e.pointerId,
+      startX: x,
+      startFraction: start,
+      before: current,
+      moved: false,
+    };
+    e.preventDefault();
   };
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
-    if (!d || e.pointerId !== d.id) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const frac = rect.width > 0 ? saturate((e.clientX - rect.left) / rect.width) : 0;
-    d.moved = true;
-    snap(frac);
+    if (!d || e.pointerId !== d.id || areaW <= 0) return;
+    const dx = localX(e) - d.startX;
+    if (Math.abs(dx) > 3) d.moved = true;
+    setFraction(d.startFraction + dx / areaW);
   };
 
   const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
     const d = drag.current;
     if (d && e.pointerId !== d.id) return;
+    if (d && e.type === "pointercancel" && !d.moved) setCurrent(d.before);
     drag.current = null;
     sim.current.pressed = false;
   };
@@ -175,7 +189,7 @@ export function GlassRangeSlider({
   };
 
   return (
-    <div className="lg-slider-wrap">
+    <div data-theme="dark" className="lg-slider-wrap">
       {(label || valueLabel) && (
         <div className="lg-slider-head">
           {label && <span className="lg-slider-label">{label}</span>}
@@ -200,12 +214,14 @@ export function GlassRangeSlider({
       >
         <canvas
           ref={canvasRef}
-          aria-hidden
+          aria-hidden="true"
           style={{
             position: "absolute",
             pointerEvents: "none",
             left: -MARGIN.x * unit,
             top: areaH / 2 - MARGIN.top * unit,
+            width: areaW + MARGIN.x * 2 * unit,
+            height: (MARGIN.top + MARGIN.bottom) * unit,
           }}
         />
       </div>

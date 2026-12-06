@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
@@ -35,7 +35,7 @@ const PRESET_OPTIONS = SHOWCASE_PRESETS.map((p) => ({
 }));
 
 export function CopyGateView() {
-  const [wallet, setWallet] = useState<string>(SHOWCASE_PRESETS[2].walletAddress);
+  const [wallet, setWallet] = useState<string>("");
   const [latency, setLatency] = useState<number>(5);
   const [maxSol, setMaxSol] = useState<number>(0.05);
   const [slippageBps, setSlippageBps] = useState<number>(150);
@@ -82,11 +82,6 @@ export function CopyGateView() {
     }
   }
 
-  useEffect(() => {
-    void evaluateGate(SHOWCASE_PRESETS[2].walletAddress, 5);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   return (
     <>
       <section className="panel" style={{ marginBottom: "16px", overflow: "visible" }}>
@@ -125,8 +120,8 @@ export function CopyGateView() {
             paddingTop: "16px",
             borderTop: "1px solid var(--border)",
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: "20px",
+            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+            gap: "28px",
             alignItems: "center",
           }}
         >

@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { GlassLens } from "./glass-lens";
 
 export interface GlassTabOption<T extends string> {
   value: T;
@@ -20,22 +21,33 @@ export function GlassTabs<T extends string>({
   ariaLabel: string;
 }) {
   return (
-    <div role="tablist" aria-label={ariaLabel} className="lg-tabs-rail">
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      data-glass-host=""
+      className="lg-tabs-rail"
+    >
+      <GlassLens value={value} />
       {options.map((opt) => {
-        const active = opt.value === value;
+        const selected = opt.value === value;
         return (
           <button
             key={opt.value}
             type="button"
             role="tab"
-            aria-selected={active}
+            aria-selected={selected}
             onClick={() => onValueChange(opt.value)}
-            className={`lg-tab-btn ${active ? "lg-tab-btn-active" : ""}`}
+            className={`lg-tab-btn ${selected ? "lg-tab-btn-active" : ""}`}
           >
-            {opt.dotColor && (
-              <span className="status-dot" style={{ background: opt.dotColor }} />
+            {selected && (
+              <span aria-hidden="true" data-glass-highlight="" className="lg-tab-highlight" />
             )}
-            <span>{opt.label}</span>
+            <span className="lg-tab-content">
+              {opt.dotColor && (
+                <span className="status-dot" style={{ background: opt.dotColor }} />
+              )}
+              <span>{opt.label}</span>
+            </span>
           </button>
         );
       })}

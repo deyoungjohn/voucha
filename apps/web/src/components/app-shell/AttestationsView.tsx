@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
@@ -32,7 +32,7 @@ const PRESET_OPTIONS = SHOWCASE_PRESETS.map((p) => ({
 }));
 
 export function AttestationsView() {
-  const [wallet, setWallet] = useState<string>(SHOWCASE_PRESETS[0].walletAddress);
+  const [wallet, setWallet] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<AuditSnapshot | null>(null);
@@ -72,10 +72,6 @@ export function AttestationsView() {
       setLoading(false);
     }
   }
-
-  useEffect(() => {
-    void inspectWallet(SHOWCASE_PRESETS[0].walletAddress);
-  }, []);
 
   async function handleBuildMemoTx() {
     if (!snapshot) return;
