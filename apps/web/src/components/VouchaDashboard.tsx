@@ -9,7 +9,6 @@ import type {
   VouchaAuditResult,
   VouchaFlag,
 } from "@voucha/core";
-import type { LeaderboardEntry } from "@/lib/leaderboard";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 
 interface AuditApiPayload {
@@ -28,21 +27,6 @@ interface AnchorState {
   message?: string;
   unsignedTxBase64?: string;
 }
-
-interface LeaderboardApiData {
-  verified: LeaderboardEntry[];
-  debunked: LeaderboardEntry[];
-  totalAudited: number;
-}
-
-const LEADERBOARD_LAUNCHPAD_FILTERS = [
-  "all",
-  "pump-fun",
-  "letsbonk-fun",
-  "meteora-dbc",
-  "bags-fm",
-  "raydium-launchlab",
-];
 
 function fmtUsd(value: number): string {
   return `$${value.toLocaleString("en-US", {
@@ -191,25 +175,6 @@ export function VouchaDashboard() {
     useState<ScreenshotReconciliationResult | null>(null);
   const [extractionMode, setExtractionMode] = useState<string | null>(null);
 
-  // Upgrade 2: Two-Sided Open Leaderboard state
-  const [leaderboard, setLeaderboard] = useState<LeaderboardApiData | null>(null);
-  const [lbTab, setLbTab] = useState<"verified" | "debunked">("verified");
-  const [lbLaunchpad, setLbLaunchpad] = useState<string>("all");
-
-  async function refreshLeaderboard(launchpad = lbLaunchpad) {
-    try {
-      const res = await fetch(
-        `/api/v1/leaderboard?launchpad=${encodeURIComponent(launchpad)}`,
-      );
-      if (res.ok) {
-        const data = (await res.json()) as LeaderboardApiData;
-        setLeaderboard(data);
-      }
-    } catch {
-      // Non-blocking leaderboard refresh
-    }
-  }
-
   async function runAudit(targetWallet: string, latency: number) {
     const trimmed = targetWallet.trim();
     if (!trimmed) return;
@@ -226,7 +191,6 @@ export function VouchaDashboard() {
         setPayload(null);
       } else {
         setPayload(data as AuditApiPayload);
-        void refreshLeaderboard(lbLaunchpad);
       }
     } catch (err) {
       setError((err as Error).message);
@@ -246,7 +210,6 @@ export function VouchaDashboard() {
       : SHOWCASE_PRESETS[0].walletAddress;
     setWalletInput(initialWallet);
     void runAudit(initialWallet, 5);
-    void refreshLeaderboard("all");
   }, []);
 
   async function handleScreenshotUpload(file: File) {
@@ -368,11 +331,8 @@ export function VouchaDashboard() {
     headlineTotal > 0 ? Math.min(100 - organicPct, (seededTotal / headlineTotal) * 100) : 0;
   const washPct = Math.max(0, 100 - organicPct - seededPct);
 
-  const activeLeaderboardRows =
-    lbTab === "verified" ? (leaderboard?.verified ?? []) : (leaderboard?.debunked ?? []);
-
   return (
-    <div className="container-app">
+    <div>
       {/* Unified Wallet + Screenshot Audit Panel */}
       <section className="panel" style={{ marginBottom: "16px" }}>
         <form
@@ -803,140 +763,6 @@ export function VouchaDashboard() {
                       </td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          {/* Upgrade 2: Live Two-Sided Open Leaderboard */}
-          <section className="panel" style={{ marginBottom: "16px", padding: 0, overflow: "hidden" }}>
-            <div
-              style={{
-                padding: "16px 20px",
-                borderBottom: "1px solid var(--border)",
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "12px",
-              }}
-            >
-              <div className="segmented-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={lbTab === "verified"}
-                  className={`segmented-tab ${lbTab === "verified" ? "segmented-tab-active" : ""}`}
-                  onClick={() => setLbTab("verified")}
-                >
-                  <span className="status-dot" style={{ background: "var(--verified)" }} />
-                  Voucha Verified ({leaderboard?.verified.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={lbTab === "debunked"}
-                  className={`segmented-tab ${lbTab === "debunked" ? "segmented-tab-active" : ""}`}
-                  onClick={() => setLbTab("debunked")}
-                >
-                  <span className="status-dot" style={{ background: "var(--refuse)" }} />
-                  Staged PnL Debunked ({leaderboard?.debunked.length ?? 0})
-                </button>
-              </div>
-
-              <div className="presets-row">
-                {LEADERBOARD_LAUNCHPAD_FILTERS.map((lp) => (
-                  <button
-                    key={lp}
-                    type="button"
-                    className={`preset-btn mono ${lbLaunchpad === lp ? "preset-btn-active" : ""}`}
-                    onClick={() => {
-                      setLbLaunchpad(lp);
-                      void refreshLeaderboard(lp);
-                    }}
-                  >
-                    {lp}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Trader</th>
-                    <th>Launchpads</th>
-                    <th className="num-col">Headline PnL</th>
-                    <th className="num-col">Organic PnL</th>
-                    <th className="num-col">ORPR</th>
-                    <th className="num-col">Copy Window</th>
-                    <th>Primary Status</th>
-                    <th className="num-col">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {activeLeaderboardRows.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} style={{ color: "var(--ink-secondary)", textAlign: "center" }}>
-                        No wallets in this tab for launchpad filter &quot;{lbLaunchpad}&quot;.
-                      </td>
-                    </tr>
-                  ) : (
-                    activeLeaderboardRows.map((row) => (
-                      <tr key={row.walletAddress}>
-                        <td>
-                          <div style={{ fontWeight: 500 }}>{row.displayName}</div>
-                          <div className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
-                            {shorten(row.walletAddress)}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                            {row.launchpads.map((lp) => (
-                              <span key={lp} className="meta-kv">
-                                {lp}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="num-col">{fmtUsd(row.headlineRealizedPnlUsd)}</td>
-                        <td
-                          className="num-col"
-                          style={{
-                            color: row.verdict === "VERIFIED_COPYABLE" ? "#4ade80" : "#f87171",
-                            fontWeight: 500,
-                          }}
-                        >
-                          {fmtUsd(row.organicRealizedPnlUsd)}
-                        </td>
-                        <td className="num-col">{(row.organicProfitRatio * 100).toFixed(1)}%</td>
-                        <td className="num-col">
-                          {row.medianCopyWindowSec !== null ? `${row.medianCopyWindowSec}s` : "N/A"}
-                        </td>
-                        <td>
-                          {row.primaryFlag ? (
-                            <span className="badge badge-block">{row.primaryFlag}</span>
-                          ) : (
-                            <span className="badge badge-allow">COPYABLE</span>
-                          )}
-                        </td>
-                        <td className="num-col">
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            onClick={() => {
-                              setWalletInput(row.walletAddress);
-                              void runAudit(row.walletAddress, copyLatencySec);
-                              window.scrollTo({ top: 0, behavior: "smooth" });
-                            }}
-                          >
-                            Inspect
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  )}
                 </tbody>
               </table>
             </div>
