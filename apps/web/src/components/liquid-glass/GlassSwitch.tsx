@@ -23,11 +23,12 @@ export interface GlassSwitchProps {
   disabled?: boolean;
 }
 
+// Official Liquid Glass Switch design units
 const TRACK = { w: 137, h: 60 };
 const KNOB = { w: 81, h: 51 };
 const PAD = (TRACK.h - KNOB.h) / 2;
 const MARGIN = { x: 60, top: 50, bottom: 130 };
-const HEIGHTS = { sm: 22, md: 28, lg: 34 };
+const HEIGHTS = { sm: 22, md: 28, lg: 36 };
 const FLICK = { speed: 0.11, window: 80 };
 
 export function GlassSwitch({
@@ -36,7 +37,7 @@ export function GlassSwitch({
   label,
   description,
   color = "#5e6ad2",
-  size = "sm",
+  size = "md",
   disabled = false,
 }: GlassSwitchProps) {
   const id = useId();
@@ -45,7 +46,7 @@ export function GlassSwitch({
   const w = TRACK.w * unit;
   const h = TRACK.h * unit;
   const travel = TRACK.w - KNOB.w - PAD * 2;
-  const lensScale = 1.5;
+  const lensScale = 1.55;
 
   const sim = useRef({
     pos: { x: on ? 1 : 0, v: 0 } as Spring,
@@ -92,7 +93,7 @@ export function GlassSwitch({
         length: w,
         height: h,
         fillEnd: (MARGIN.x + TRACK.w) * unit,
-        track: "rgba(255, 255, 255, 0.16)",
+        track: tokens.track,
         accent: color ?? tokens.accent,
         fillOpacity: saturate(s.pos.x),
       });
@@ -170,7 +171,7 @@ export function GlassSwitch({
   };
 
   return (
-    <div className="lg-switch-row">
+    <div data-theme="dark" className="lg-switch-row">
       <button
         id={id}
         type="button"
@@ -193,12 +194,14 @@ export function GlassSwitch({
       >
         <canvas
           ref={canvasRef}
-          aria-hidden
+          aria-hidden="true"
           style={{
             position: "absolute",
             pointerEvents: "none",
             left: -MARGIN.x * unit,
             top: -MARGIN.top * unit,
+            width: (TRACK.w + MARGIN.x * 2) * unit,
+            height: (TRACK.h + MARGIN.top + MARGIN.bottom) * unit,
           }}
         />
       </button>

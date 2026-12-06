@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from "./glass-popup";
 
 export interface GlassSelectOption {
   value: string;
@@ -25,18 +26,37 @@ export function GlassSelect({
   placeholder = "Select...",
   ariaLabel,
 }: GlassSelectProps) {
+  const popup = useGlassPopup({ matchWidth: true });
   const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
   const listId = useId();
+
+  const closeMenu = () => {
+    if (!open || closing) return;
+    setClosing(true);
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => {
+      setOpen(false);
+      setClosing(false);
+    }, 220);
+  };
+
+  const openMenu = () => {
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    setClosing(false);
+    setOpen(true);
+  };
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") closeMenu();
     };
     const onPointerDown = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
+        closeMenu();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -45,7 +65,8 @@ export function GlassSelect({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mousedown", onPointerDown);
     };
-  }, [open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, closing]);
 
   const activeOption = options.find((o) => o.value === value);
 
@@ -54,14 +75,18 @@ export function GlassSelect({
       {label && <span className="lg-select-label">{label}</span>}
       <button
         type="button"
+        data-glass-host=""
         aria-haspopup="listbox"
-        aria-expanded={open}
+        aria-expanded={open && !closing}
         aria-controls={listId}
         aria-label={ariaLabel ?? label ?? "Select option"}
-        onClick={() => setOpen((v) => !v)}
-        className={`lg-select-trigger ${open ? "lg-select-trigger-open" : ""}`}
+        onClick={() => (open && !closing ? closeMenu() : openMenu())}
+        className={`lg-select-trigger ${open && !closing ? "lg-select-trigger-open" : ""}`}
       >
-        <span className="lg-select-value">{activeOption?.label ?? placeholder}</span>
+        <GlassPopupAnchor popup={popup} />
+        <span className="lg-select-value" style={{ position: "relative", zIndex: 2 }}>
+          {activeOption?.label ?? placeholder}
+        </span>
         <svg
           aria-hidden
           width="15"
@@ -72,23 +97,37 @@ export function GlassSelect({
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className={`lg-select-chevron ${open ? "lg-select-chevron-open" : ""}`}
+          style={{ position: "relative", zIndex: 2 }}
+          className={`lg-select-chevron ${open && !closing ? "lg-select-chevron-open" : ""}`}
         >
           <path d="m6 9 6 6 6-6" />
         </svg>
       </button>
 
       {open && (
-        <ul id={listId} role="listbox" className="lg-glass-surface lg-select-menu">
-          {options.map((opt) => {
-            const selected = opt.value === value;
-            return (
-              <li key={opt.value} role="option" aria-selected={selected}>
+        <div
+          id={listId}
+          role="listbox"
+          data-glass-popup=""
+          data-glass-skip=""
+          data-open={closing ? undefined : ""}
+          data-ending-style={closing ? "" : undefined}
+          className="lg-select-menu"
+        >
+          <GlassPopupSurface popup={popup} />
+          <div className="lg-select-list">
+            {options.map((opt, idx) => {
+              const selected = opt.value === value;
+              return (
                 <button
+                  key={opt.value}
                   type="button"
+                  role="option"
+                  aria-selected={selected}
+                  style={{ "--glass-i": idx } as CSSProperties}
                   onClick={() => {
                     onValueChange(opt.value);
-                    setOpen(false);
+                    closeMenu();
                   }}
                   className={`lg-select-item ${selected ? "lg-select-item-selected" : ""}`}
                 >
@@ -109,10 +148,10 @@ export function GlassSelect({
                     </svg>
                   )}
                 </button>
-              </li>
-            );
-          })}
-        </ul>
+              );
+            })}
+          </div>
+        </div>
       )}
     </div>
   );

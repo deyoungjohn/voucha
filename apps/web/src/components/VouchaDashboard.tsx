@@ -184,7 +184,7 @@ const PLATFORM_OPTIONS = [
 ] as const;
 
 export function VouchaDashboard() {
-  const [walletInput, setWalletInput] = useState<string>(SHOWCASE_PRESETS[0].walletAddress);
+  const [walletInput, setWalletInput] = useState<string>("");
   const [copyLatencySec, setCopyLatencySec] = useState<number>(5);
   const [strictSniperFilter, setStrictSniperFilter] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
@@ -231,10 +231,10 @@ export function VouchaDashboard() {
       typeof window !== "undefined"
         ? new URLSearchParams(window.location.search).get("wallet")?.trim()
         : null;
-    const initialWallet =
-      paramWallet && paramWallet.length >= 32 ? paramWallet : SHOWCASE_PRESETS[0].walletAddress;
-    setWalletInput(initialWallet);
-    void runAudit(initialWallet, 5);
+    if (paramWallet && paramWallet.length >= 32) {
+      setWalletInput(paramWallet);
+      void runAudit(paramWallet, 5);
+    }
   }, []);
 
   async function handleScreenshotUpload(file: File) {
@@ -571,6 +571,17 @@ export function VouchaDashboard() {
       </section>
 
       {error && <div className="error-box">{error}</div>}
+
+      {!payload && !loading && !error && (
+        <section className="panel" style={{ textAlign: "center", padding: "44px 24px" }}>
+          <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--ink)", marginBottom: "8px" }}>
+            Ready to check a Solana wallet
+          </div>
+          <p style={{ fontSize: "13.5px", color: "var(--ink-secondary)", maxWidth: "46ch", margin: "0 auto" }}>
+            Paste any Solana address above or upload a PnL screenshot to see whether the profits are real and copyable.
+          </p>
+        </section>
+      )}
 
       {payload && audit && verdict && (
         <>
