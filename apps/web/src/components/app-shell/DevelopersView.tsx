@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { GlassTabs } from "@/components/liquid-glass/GlassTabs";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 
@@ -110,9 +111,9 @@ export function DevelopersView() {
               { value: "bot", label: "Bot CLI" },
             ]}
           />
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleCopy}>
+          <GlassButton variant="primary" size="sm" onClick={handleCopy}>
             {copied ? "Copied" : "Copy Snippet"}
-          </button>
+          </GlassButton>
         </div>
 
         <div style={{ marginBottom: "12px" }}>

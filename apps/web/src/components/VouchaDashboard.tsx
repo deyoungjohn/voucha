@@ -9,6 +9,7 @@ import type {
   VouchaAuditResult,
   VouchaFlag,
 } from "@voucha/core";
+import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { GlassMenu } from "@/components/liquid-glass/GlassMenu";
 import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
@@ -374,17 +375,15 @@ export function VouchaDashboard() {
               e.target.value = "";
             }}
           />
-          <button
-            type="button"
-            className="btn"
+          <GlassButton
             disabled={screenshotLoading}
             onClick={() => fileInputRef.current?.click()}
           >
             {screenshotLoading ? "Scanning..." : "Upload Screenshot"}
-          </button>
-          <button className="btn btn-primary" type="submit" disabled={loading}>
+          </GlassButton>
+          <GlassButton variant="primary" type="submit" disabled={loading}>
             {loading ? "Checking..." : "Check Wallet"}
-          </button>
+          </GlassButton>
         </form>
 
         <div
