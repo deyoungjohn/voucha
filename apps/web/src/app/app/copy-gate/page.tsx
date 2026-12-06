@@ -7,10 +7,10 @@ export default function CopyGatePage() {
     <>
       <AppPageHeader
         title="Copy-Trade Gate"
-        description="Simulate pre-trade bot gating against GET /api/v1/gate/[wallet] with bounded Jupiter swap caps and copy-latency checks."
+        description="Test how Voucha automatically blocks fake-PnL wallets and fast snipers before your bot buys."
         action={
           <Link href="/app/developers" className="btn btn-sm">
-            Bot Integration Docs
+            Bot Setup
           </Link>
         }
       />

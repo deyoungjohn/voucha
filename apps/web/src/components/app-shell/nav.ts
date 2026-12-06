@@ -8,9 +8,9 @@ export interface AppNavItem {
 }
 
 export const MAIN_APP_NAV: readonly AppNavItem[] = [
-  { href: "/app", label: "Audit Terminal", icon: "terminal" },
+  { href: "/app", label: "Check Wallet", icon: "terminal" },
   { href: "/app/leaderboard", label: "Leaderboard", icon: "leaderboard" },
-  { href: "/app/attestations", label: "Attestations & Blinks", icon: "shield" },
+  { href: "/app/attestations", label: "Proofs & Blinks", icon: "shield" },
   { href: "/app/copy-gate", label: "Copy-Trade Gate", icon: "bot" },
   { href: "/app/developers", label: "Developers & MCP", icon: "code" },
 ];

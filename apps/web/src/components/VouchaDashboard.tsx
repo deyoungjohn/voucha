@@ -9,6 +9,12 @@ import type {
   VouchaAuditResult,
   VouchaFlag,
 } from "@voucha/core";
+import { GlassMenu } from "@/components/liquid-glass/GlassMenu";
+import { GlassModal } from "@/components/liquid-glass/GlassModal";
+import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
+import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
+import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
+import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 
 interface AuditApiPayload {
@@ -40,98 +46,108 @@ function shorten(addr: string, head = 6, tail = 4): string {
   return `${addr.slice(0, head)}...${addr.slice(-tail)}`;
 }
 
-function verdictStyle(verdict: VouchaAuditResult["verdict"]): {
+function humanVerdict(audit: VouchaAuditResult): {
   banner: string;
   badge: string;
+  label: string;
+  headline: string;
   pnlColor: string;
 } {
-  if (verdict === "VERIFIED_COPYABLE") {
-    return { banner: "verdict-allow", badge: "badge-allow", pnlColor: "#4ade80" };
+  if (audit.verdict === "VERIFIED_COPYABLE") {
+    return {
+      banner: "verdict-allow",
+      badge: "badge-allow",
+      label: "Safe to Copy",
+      headline: `${(audit.organic_profit_ratio * 100).toFixed(0)}% of profits came from real DEX buys, and trades stay open long enough to copy.`,
+      pnlColor: "#4ade80",
+    };
   }
-  if (verdict === "ORGANIC_BUT_UNCOPYABLE" || verdict === "MIXED_PROVENANCE") {
-    return { banner: "verdict-warn", badge: "badge-warn", pnlColor: "#fbbf24" };
+  if (audit.verdict === "ORGANIC_BUT_UNCOPYABLE") {
+    return {
+      banner: "verdict-warn",
+      badge: "badge-warn",
+      label: "Too Fast to Copy (Sniper)",
+      headline: `Profits are real, but trades close in ${audit.median_copy_window_sec ?? 0}s — faster than a human or copy-bot can follow.`,
+      pnlColor: "#fbbf24",
+    };
   }
-  return { banner: "verdict-block", badge: "badge-block", pnlColor: "#f87171" };
+  if (audit.verdict === "MIXED_PROVENANCE") {
+    return {
+      banner: "verdict-warn",
+      badge: "badge-warn",
+      label: "Mixed Signals — Be Careful",
+      headline: "Some profits came from real trades, but a meaningful share came from unverified transfers or wash loops.",
+      pnlColor: "#fbbf24",
+    };
+  }
+  return {
+    banner: "verdict-block",
+    badge: "badge-block",
+    label: "Fake PnL — Do Not Copy",
+    headline: `Only ${(audit.organic_profit_ratio * 100).toFixed(1)}% of claimed profits came from real buys. The rest looks staged or seeded.`,
+    pnlColor: "#f87171",
+  };
 }
 
-function claimVerdictBadge(verdict: ScreenshotReconciliationResult["claim_verdict"]): string {
-  if (verdict === "CLAIM_VERIFIED") return "badge-allow";
-  if (verdict === "CLAIM_EXAGGERATED") return "badge-warn";
-  return "badge-block";
-}
-
-function renderFlagDetails(flag: VouchaFlag): {
+function humanFlag(flag: VouchaFlag): {
   severity: "danger" | "warn";
   title: string;
   summary: string;
-  meta: string[];
+  technical: string;
 } {
   switch (flag.code) {
     case "DEV_HANDOFF":
       return {
         severity: "danger",
-        title: `DEV_HANDOFF (${flag.token_symbol})`,
-        summary: `Received ${flag.inbound_amount.toLocaleString("en-US")} ${flag.token_symbol} directly from the token developer before selling on DEX.`,
-        meta: [`dev: ${shorten(flag.developer_address)}`, `mint: ${shorten(flag.token_mint)}`],
+        title: `Free tokens from the ${flag.token_symbol} creator`,
+        summary: `This wallet received ${flag.inbound_amount.toLocaleString("en-US")} ${flag.token_symbol} directly from the token developer before selling.`,
+        technical: `DEV_HANDOFF · dev ${shorten(flag.developer_address)} -> mint ${shorten(flag.token_mint)}`,
       };
     case "TRANSFER_SEEDED_SUPPLY":
       return {
         severity: "danger",
-        title: `TRANSFER_SEEDED_SUPPLY (${flag.token_symbol})`,
-        summary: `${flag.unfunded_sell_pct}% of sold supply had no matching DEX buy (${fmtUsd(flag.unfunded_pnl_usd)} deducted as staged profit).`,
-        meta: [
-          ...(flag.launchpad ? [`launchpad: ${flag.launchpad}`] : []),
-          ...(flag.inbound_transfer_sender
-            ? [`sender: ${shorten(flag.inbound_transfer_sender)}`]
-            : []),
-          ...(flag.matches_developer_address ? ["matches developer"] : []),
-        ],
+        title: `Sold ${flag.token_symbol} without buying it`,
+        summary: `${flag.unfunded_sell_pct}% of sold tokens were transferred in instead of bought on a DEX (${fmtUsd(flag.unfunded_pnl_usd)} removed from real profit).`,
+        technical: `TRANSFER_SEEDED_SUPPLY · launchpad: ${flag.launchpad ?? "unknown"}`,
       };
     case "ANOMALOUS_TRADES_DETECTED":
       return {
         severity: "danger",
-        title: "ANOMALOUS_TRADES_DETECTED",
-        summary: `CoinGecko flagged ${flag.anomalous_trade_count} anomalous swap(s) totaling ${fmtUsd(flag.anomalous_volume_usd)} (${flag.anomalous_volume_pct}% of trade volume).`,
-        meta: [`count: ${flag.anomalous_trade_count}`, `volume: ${fmtUsd(flag.anomalous_volume_usd)}`],
+        title: "Suspicious swap activity detected",
+        summary: `${flag.anomalous_trade_count} flagged swap(s) totaling ${fmtUsd(flag.anomalous_volume_usd)} (${flag.anomalous_volume_pct}% of volume).`,
+        technical: `ANOMALOUS_TRADES_DETECTED · count=${flag.anomalous_trade_count}`,
       };
     case "WASH_LOOP_DETECTED":
       return {
         severity: "danger",
-        title: "WASH_LOOP_DETECTED",
-        summary: `Detected ${flag.wash_pair_count} matching buy/sell wash pair(s) within ${flag.max_block_delta} blocks totaling ${fmtUsd(flag.wash_volume_usd)}.`,
-        meta: [`pairs: ${flag.wash_pair_count}`, `max delta: ${flag.max_block_delta} blocks`],
+        title: "Self-trading / wash loop detected",
+        summary: `${flag.wash_pair_count} matching buy/sell loop(s) within ${flag.max_block_delta} blocks (${fmtUsd(flag.wash_volume_usd)}).`,
+        technical: `WASH_LOOP_DETECTED · pairs=${flag.wash_pair_count}, max_blocks=${flag.max_block_delta}`,
       };
     case "UNCOPYABLE_SNIPER":
       return {
         severity: "warn",
-        title: "UNCOPYABLE_SNIPER",
-        summary: `Median copy window is ${flag.median_copy_window_sec}s across ${flag.sample_positions} position(s), below your ${flag.required_min_sec}s minimum.`,
-        meta: [`median: ${flag.median_copy_window_sec}s`, `required: >=${flag.required_min_sec}s`],
+        title: "Exits too fast for copy-traders",
+        summary: `Typical hold time is ${flag.median_copy_window_sec}s, below the ${flag.required_min_sec}s needed for your copy speed.`,
+        technical: `UNCOPYABLE_SNIPER · median=${flag.median_copy_window_sec}s < ${flag.required_min_sec}s`,
       };
     case "HISTORICAL_PNL_OUTSIDE_WINDOW":
       return {
         severity: "warn",
-        title: "HISTORICAL_PNL_OUTSIDE_WINDOW",
-        summary: `Wallet shows ${fmtUsd(flag.headline_realized_pnl_usd)} in all-time realized PnL, but 0 trades occurred inside the 30-day audit window.`,
-        meta: ["trades in window: 0"],
+        title: "No recent trades in the last 30 days",
+        summary: `Wallet shows ${fmtUsd(flag.headline_realized_pnl_usd)} all-time profit, but hasn't traded in the current 30-day window.`,
+        technical: "HISTORICAL_PNL_OUTSIDE_WINDOW · trades_in_window=0",
       };
     case "TRUNCATED_HISTORY":
       return {
         severity: "warn",
-        title: "TRUNCATED_HISTORY",
-        summary: "Wallet exceeded the per-audit pagination cap; metrics reflect the most recent pages.",
-        meta: [
-          `transfers_truncated: ${flag.transfers_truncated}`,
-          `trades_truncated: ${flag.trades_truncated}`,
-        ],
+        title: "Very high activity wallet",
+        summary: "Metrics reflect the most recent transaction pages within our live audit cap.",
+        technical: `TRUNCATED_HISTORY · transfers=${flag.transfers_truncated}, trades=${flag.trades_truncated}`,
       };
   }
 }
 
-/**
- * Compresses an uploaded PnL screenshot client-side to max 1024px WebP (~50-80KB)
- * per Upgrade 1 before posting to POST /api/v1/audit/screenshot.
- */
 async function compressImageToWebpBase64(file: File): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -158,22 +174,32 @@ async function compressImageToWebpBase64(file: File): Promise<string> {
   return canvas.toDataURL("image/webp", 0.82);
 }
 
+const PLATFORM_OPTIONS = [
+  { value: "axiom", label: "Axiom" },
+  { value: "gmgn", label: "GMGN" },
+  { value: "photon", label: "Photon" },
+  { value: "bullx", label: "BullX" },
+  { value: "trojan", label: "Trojan" },
+  { value: "unknown", label: "Other / Unknown" },
+] as const;
+
 export function VouchaDashboard() {
   const [walletInput, setWalletInput] = useState<string>(SHOWCASE_PRESETS[0].walletAddress);
   const [copyLatencySec, setCopyLatencySec] = useState<number>(5);
+  const [strictSniperFilter, setStrictSniperFilter] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<AuditApiPayload | null>(null);
   const [anchor, setAnchor] = useState<AnchorState>({ status: "idle" });
-  const [copiedBlink, setCopiedBlink] = useState<boolean>(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [proofModalOpen, setProofModalOpen] = useState<boolean>(false);
 
-  // Upgrade 1: Screenshot-to-Audit state & editable claim chips
+  // Screenshot-to-Audit state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
   const [extractedClaim, setExtractedClaim] = useState<ExtractedScreenshotClaim | null>(null);
   const [claimReconciliation, setClaimReconciliation] =
     useState<ScreenshotReconciliationResult | null>(null);
-  const [extractionMode, setExtractionMode] = useState<string | null>(null);
 
   async function runAudit(targetWallet: string, latency: number) {
     const trimmed = targetWallet.trim();
@@ -205,9 +231,8 @@ export function VouchaDashboard() {
       typeof window !== "undefined"
         ? new URLSearchParams(window.location.search).get("wallet")?.trim()
         : null;
-    const initialWallet = paramWallet && paramWallet.length >= 32
-      ? paramWallet
-      : SHOWCASE_PRESETS[0].walletAddress;
+    const initialWallet =
+      paramWallet && paramWallet.length >= 32 ? paramWallet : SHOWCASE_PRESETS[0].walletAddress;
     setWalletInput(initialWallet);
     void runAudit(initialWallet, 5);
   }, []);
@@ -233,7 +258,6 @@ export function VouchaDashboard() {
       }
       setExtractedClaim(data.extractedClaim as ExtractedScreenshotClaim);
       setClaimReconciliation(data.reconciliation as ScreenshotReconciliationResult | null);
-      setExtractionMode(String(data.extractionMode ?? "manual_or_fallback"));
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -256,7 +280,7 @@ export function VouchaDashboard() {
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Failed to reconcile edited claim.");
+        setError(data.error ?? "Failed to verify screenshot claim.");
         return;
       }
       setClaimReconciliation(data.reconciliation as ScreenshotReconciliationResult | null);
@@ -271,32 +295,17 @@ export function VouchaDashboard() {
     if (!payload) return;
     setAnchor({ status: "building" });
     try {
-      const win = window as unknown as {
-        solana?: {
-          connect?: () => Promise<{ publicKey: { toString: () => string } }>;
-        };
-      };
-      let signerAccount = "11111111111111111111111111111111";
-      if (win.solana?.connect) {
-        try {
-          const connected = await win.solana.connect();
-          signerAccount = connected.publicKey.toString();
-        } catch {
-          // Fall back to unsigned preview transaction
-        }
-      }
-
       const res = await fetch(
         `/api/actions/voucha/${encodeURIComponent(payload.audit.wallet_address)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ account: signerAccount }),
+          body: JSON.stringify({ account: "11111111111111111111111111111111" }),
         },
       );
       const data = await res.json();
       if (!res.ok) {
-        setAnchor({ status: "error", message: data.error ?? "Failed to build Memo transaction." });
+        setAnchor({ status: "error", message: data.error ?? "Failed to build proof transaction." });
         return;
       }
       setAnchor({
@@ -309,22 +318,27 @@ export function VouchaDashboard() {
     }
   }
 
-  function handleCopyBlinkUrl() {
+  function copyValue(key: string, text: string) {
+    void navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1600);
+  }
+
+  function handleShareBlink() {
     if (!payload || typeof window === "undefined") return;
     const actionUrl = `${window.location.origin}/api/actions/voucha/${encodeURIComponent(payload.audit.wallet_address)}`;
     const blinkUrl = `https://dial.to/?action=solana-action:${encodeURIComponent(actionUrl)}`;
-    void navigator.clipboard?.writeText(blinkUrl);
-    setCopiedBlink(true);
-    setTimeout(() => setCopiedBlink(false), 2000);
+    copyValue("blink", blinkUrl);
   }
 
   const audit = payload?.audit;
-  const styles = audit ? verdictStyle(audit.verdict) : null;
+  const verdict = audit ? humanVerdict(audit) : null;
 
-  // Provenance segmented bar shares
   const headlineTotal = audit?.headline_realized_pnl_usd ?? 0;
   const organicPct =
-    headlineTotal > 0 ? Math.min(100, Math.max(0, (audit!.organic_realized_pnl_usd / headlineTotal) * 100)) : 0;
+    headlineTotal > 0
+      ? Math.min(100, Math.max(0, (audit!.organic_realized_pnl_usd / headlineTotal) * 100))
+      : 0;
   const seededTotal =
     audit?.token_breakdowns.reduce((acc, t) => acc + t.transfer_seeded_pnl_usd, 0) ?? 0;
   const seededPct =
@@ -333,20 +347,20 @@ export function VouchaDashboard() {
 
   return (
     <div>
-      {/* Unified Wallet + Screenshot Audit Panel */}
+      {/* Clean Search + Screenshot Bar */}
       <section className="panel" style={{ marginBottom: "16px" }}>
         <form
           className="search-row"
           onSubmit={(e) => {
             e.preventDefault();
-            void runAudit(walletInput, copyLatencySec);
+            void runAudit(walletInput, strictSniperFilter ? copyLatencySec : 1);
           }}
         >
           <input
-            className="input"
+            className="input mono-copy"
             value={walletInput}
             onChange={(e) => setWalletInput(e.target.value)}
-            placeholder="Paste any Solana wallet address (Base58)..."
+            placeholder="Paste a Solana wallet address..."
             aria-label="Solana wallet address"
           />
           <input
@@ -366,87 +380,156 @@ export function VouchaDashboard() {
             disabled={screenshotLoading}
             onClick={() => fileInputRef.current?.click()}
           >
-            {screenshotLoading ? "Extracting Card..." : "Upload PnL Screenshot"}
+            {screenshotLoading ? "Scanning..." : "Upload Screenshot"}
           </button>
           <button className="btn btn-primary" type="submit" disabled={loading}>
-            {loading ? "Auditing..." : "Run Dual-Gate Audit"}
+            {loading ? "Checking..." : "Check Wallet"}
           </button>
         </form>
 
-        <div className="presets-row">
-          <span style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>Showcase wallets:</span>
-          {SHOWCASE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={`preset-btn ${
-                walletInput === preset.walletAddress ? "preset-btn-active" : ""
-              }`}
-              onClick={() => {
-                setWalletInput(preset.walletAddress);
-                setExtractedClaim(null);
-                setClaimReconciliation(null);
-                void runAudit(preset.walletAddress, copyLatencySec);
-              }}
-              title={preset.tagline}
-            >
-              {preset.label}
-            </button>
-          ))}
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "10px",
+            marginTop: "12px",
+          }}
+        >
+          <div className="presets-row" style={{ marginTop: 0 }}>
+            <span style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>Try an example:</span>
+            {SHOWCASE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className={`preset-btn ${walletInput === preset.walletAddress ? "preset-btn-active" : ""}`}
+                onClick={() => {
+                  setWalletInput(preset.walletAddress);
+                  void runAudit(preset.walletAddress, strictSniperFilter ? copyLatencySec : 1);
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <GlassMenu
+            placement="down-right"
+            ariaLabel="Audit settings"
+            trigger={({ open, toggle }) => (
+              <button
+                type="button"
+                onClick={toggle}
+                aria-expanded={open}
+                className="btn btn-sm"
+              >
+                Settings ({copyLatencySec}s speed)
+              </button>
+            )}
+          >
+            {({ close }) => (
+              <div style={{ display: "flex", flexDirection: "column", gap: "16px", minWidth: "240px" }}>
+                <GlassRangeSlider
+                  label="Your Copy Speed"
+                  valueLabel={`${copyLatencySec}s (needs ${copyLatencySec * 3}s+ hold)`}
+                  min={1}
+                  max={30}
+                  step={1}
+                  value={copyLatencySec}
+                  onChange={(val) => setCopyLatencySec(val)}
+                />
+                <GlassSwitch
+                  checked={strictSniperFilter}
+                  onChange={(next) => setStrictSniperFilter(next)}
+                  label="Flag Fast Snipers"
+                  description="Warn if trades exit too fast to copy"
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    close();
+                    void runAudit(walletInput, strictSniperFilter ? copyLatencySec : 1);
+                  }}
+                >
+                  Apply &amp; Re-Check
+                </button>
+              </div>
+            )}
+          </GlassMenu>
         </div>
 
-        {/* Editable Screenshot Claim Chips (Upgrade 1) */}
+        {/* Screenshot Claim Check (only appears when user uploads a PnL card) */}
         {extractedClaim && (
-          <div className="claim-strip">
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "8px",
-              }}
-            >
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "12.5px", fontWeight: 500 }}>
-                  Extracted Screenshot Claim (click any field to edit)
-                </span>
-                <span className="meta-kv">{extractionMode}</span>
-              </div>
-              {claimReconciliation && (
-                <span className={`badge ${claimVerdictBadge(claimReconciliation.claim_verdict)}`}>
-                  {claimReconciliation.claim_verdict}
-                </span>
-              )}
+          <div
+            className="flag-card"
+            style={{
+              marginTop: "14px",
+              marginBottom: 0,
+              background: "var(--bg)",
+              borderColor: "var(--border-strong)",
+            }}
+          >
+            <div className="flag-header">
+              <span style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--ink)" }}>
+                Screenshot Claim Check
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setExtractedClaim(null);
+                  setClaimReconciliation(null);
+                }}
+              >
+                Dismiss
+              </button>
             </div>
 
-            <div className="claim-chips-row">
-              <label className="claim-chip">
-                <span>Platform:</span>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+                gap: "10px",
+                marginTop: "10px",
+                alignItems: "end",
+              }}
+            >
+              <GlassSelect
+                label="Trading App"
+                value={extractedClaim.platform_detected}
+                options={PLATFORM_OPTIONS}
+                onValueChange={(v) =>
+                  setExtractedClaim({
+                    ...extractedClaim,
+                    platform_detected: v as DetectedTradingPlatform,
+                  })
+                }
+              />
+              <label style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                Token
                 <input
-                  value={extractedClaim.platform_detected}
+                  className="input"
+                  style={{ height: "36px", marginTop: "5px" }}
+                  value={extractedClaim.token_symbol ?? ""}
+                  placeholder="e.g. BONK"
                   onChange={(e) =>
                     setExtractedClaim({
                       ...extractedClaim,
-                      platform_detected: e.target.value as DetectedTradingPlatform,
+                      token_symbol: e.target.value,
                     })
                   }
                 />
               </label>
-              <label className="claim-chip">
-                <span>Token:</span>
-                <input
-                  value={extractedClaim.token_symbol}
-                  onChange={(e) =>
-                    setExtractedClaim({ ...extractedClaim, token_symbol: e.target.value })
-                  }
-                />
-              </label>
-              <label className="claim-chip">
-                <span>Claimed PnL ($):</span>
+              <label style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                Claimed Profit ($)
                 <input
                   type="number"
-                  value={extractedClaim.claimed_pnl_usd}
+                  className="input"
+                  style={{ height: "36px", marginTop: "5px" }}
+                  value={extractedClaim.claimed_pnl_usd ?? ""}
+                  placeholder="e.g. 25000"
                   onChange={(e) =>
                     setExtractedClaim({
                       ...extractedClaim,
@@ -458,123 +541,132 @@ export function VouchaDashboard() {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={handleReconcileEditedClaim}
+                style={{ height: "36px" }}
                 disabled={screenshotLoading}
+                onClick={() => void handleReconcileEditedClaim()}
               >
-                Reconcile Claim
+                Verify Claim
               </button>
             </div>
 
             {claimReconciliation && (
-              <p style={{ fontSize: "13px", color: "var(--ink-body)", marginTop: "10px" }}>
+              <div style={{ marginTop: "12px", fontSize: "13px", color: "var(--ink-body)" }}>
+                <span
+                  className={`badge ${
+                    claimReconciliation.claim_verdict === "CLAIM_VERIFIED"
+                      ? "badge-allow"
+                      : claimReconciliation.claim_verdict === "CLAIM_EXAGGERATED"
+                        ? "badge-warn"
+                        : "badge-block"
+                  }`}
+                  style={{ marginRight: "8px" }}
+                >
+                  {claimReconciliation.claim_verdict.replaceAll("_", " ")}
+                </span>
                 {claimReconciliation.explanation}
-              </p>
+              </div>
             )}
           </div>
         )}
-
-        <div className="controls-bar">
-          <label style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            <span>
-              Copy-Trade Latency:{" "}
-              <strong style={{ color: "var(--ink)" }}>{copyLatencySec}s</strong> (Min Window:{" "}
-              <strong style={{ color: "var(--ink)" }}>{copyLatencySec * 3}s</strong>)
-            </span>
-            <input
-              type="range"
-              min={2}
-              max={20}
-              value={copyLatencySec}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                setCopyLatencySec(next);
-                if (audit) {
-                  void runAudit(audit.wallet_address, next);
-                }
-              }}
-            />
-          </label>
-          <div style={{ display: "flex", gap: "14px", flexWrap: "wrap" }}>
-            <span>
-              Source: <strong style={{ color: "var(--ink)" }}>{payload?.mode ?? "ready"}</strong>
-            </span>
-            <span>
-              x402 Gate:{" "}
-              <strong style={{ color: "var(--ink)" }}>{payload?.paymentMode ?? "free_tier"}</strong>
-            </span>
-          </div>
-        </div>
       </section>
 
       {error && <div className="error-box">{error}</div>}
 
-      {audit && styles && payload && (
+      {payload && audit && verdict && (
         <>
-          {/* Dual-Gate Verdict Banner with Resolved .sol Identity */}
-          <section className={`verdict-banner ${styles.banner}`}>
-            <div style={{ minWidth: 0 }}>
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: "8px",
-                  marginBottom: "6px",
-                }}
-              >
-                <span style={{ fontSize: "18px", fontWeight: 500, color: "var(--ink)" }}>
-                  {payload.identity.displayName}
+          {/* 3-Second Instant Verdict Hero */}
+          <section className={`verdict-banner ${verdict.banner}`}>
+            <div style={{ minWidth: 0, flex: "1 1 320px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <span className={`badge ${verdict.badge}`} style={{ fontSize: "12.5px", padding: "4px 11px" }}>
+                  {verdict.label}
                 </span>
-                <span className="badge badge-neutral">{payload.identity.attributionSource}</span>
-                <span className={`badge ${styles.badge}`}>{audit.verdict}</span>
-                <span className="badge badge-indigo">GATE: {audit.copy_trade_gate}</span>
+                {payload.identity.displayName && (
+                  <span style={{ fontSize: "15px", fontWeight: 600, color: "var(--ink)" }}>
+                    {payload.identity.displayName}
+                  </span>
+                )}
               </div>
-              <div
-                className="mono"
+
+              <p
                 style={{
-                  fontSize: "12px",
-                  color: "var(--ink-muted)",
-                  overflowWrap: "anywhere",
+                  margin: "8px 0 10px",
+                  fontSize: "14px",
+                  color: "var(--ink-body)",
+                  lineHeight: 1.5,
                 }}
               >
-                {audit.wallet_address}
-              </div>
-            </div>
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                {verdict.headline}
+              </p>
+
               <button
                 type="button"
-                className="btn btn-primary btn-sm"
-                onClick={handleAnchorOnchain}
-                disabled={anchor.status === "building"}
+                className="copy-pill mono-copy"
+                onClick={() => copyValue("wallet", audit.wallet_address)}
+                title="Copy full wallet address"
               >
-                {anchor.status === "building" ? "Building Memo Tx..." : "Anchor Verdict Onchain"}
+                <span>{shorten(audit.wallet_address, 10, 8)}</span>
+                <span style={{ color: "var(--ink-muted)", fontFamily: "var(--font-sans)" }}>
+                  {copiedKey === "wallet" ? "Copied" : "Copy"}
+                </span>
               </button>
-              <button type="button" className="btn btn-sm" onClick={handleCopyBlinkUrl}>
-                {copiedBlink ? "Copied Blink URL" : "Copy Shareable Blink"}
+            </div>
+
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setProofModalOpen(true)}
+              >
+                Technical Proof
+              </button>
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleShareBlink}>
+                {copiedKey === "blink" ? "Link Copied" : "Share Proof"}
               </button>
             </div>
           </section>
 
-          {/* 4-Metric Tabular KPI Strip + Segmented PnL Provenance Bar */}
+          {/* 4 Simple Metrics with Liquid Glass "?" Tooltips */}
           <section className="kpi-grid">
             <div className="kpi-card">
-              <div className="kpi-label">Headline Realized PnL</div>
+              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>Claimed Profit</span>
+                <GlassTooltip
+                  label="About Claimed Profit"
+                  content="Total realized PnL shown on standard trackers before removing free dev tokens or wash trades."
+                />
+              </div>
               <div className="kpi-value">{fmtUsd(audit.headline_realized_pnl_usd)}</div>
-              <div className="kpi-sub">Raw CoinGecko wallet PnL</div>
+              <div className="kpi-sub">What trackers display</div>
             </div>
 
             <div className="kpi-card">
-              <div className="kpi-label">Verified Organic PnL</div>
-              <div className="kpi-value" style={{ color: styles.pnlColor }}>
+              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>Real Profit</span>
+                <GlassTooltip
+                  label="About Real Profit"
+                  content="Profit verified from tokens actually bought and sold organically on Solana DEXs."
+                />
+              </div>
+              <div className="kpi-value" style={{ color: verdict.pnlColor }}>
                 {fmtUsd(audit.organic_realized_pnl_usd)}
               </div>
-              <div className="kpi-sub">Net of transfer-seeded &amp; wash volume</div>
+              <div className="kpi-sub">After removing fake volume</div>
             </div>
 
             <div className="kpi-card">
-              <div className="kpi-label">Organic Profit Ratio (ORPR)</div>
-              <div className="kpi-value">{(audit.organic_profit_ratio * 100).toFixed(2)}%</div>
-              <div className="provenance-bar" title="Green: Organic | Red: Transfer-Seeded | Amber: Wash/Anomalous">
+              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>Real Profit Share</span>
+                <GlassTooltip
+                  label="About Real Profit Share (ORPR)"
+                  content="Organic Profit Ratio (ORPR). Wallets need at least 70% real profit to pass our veracity check."
+                />
+              </div>
+              <div className="kpi-value">{(audit.organic_profit_ratio * 100).toFixed(1)}%</div>
+              <div
+                className="provenance-bar"
+                title="Green: Real profit | Red: Free/transferred tokens | Amber: Wash trades"
+              >
                 <div style={{ width: `${organicPct}%`, background: "var(--verified)" }} />
                 <div style={{ width: `${seededPct}%`, background: "var(--refuse)" }} />
                 <div style={{ width: `${washPct}%`, background: "var(--warning)" }} />
@@ -582,136 +674,85 @@ export function VouchaDashboard() {
             </div>
 
             <div className="kpi-card">
-              <div className="kpi-label">Median Copy Window</div>
+              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <span>Time to Copy</span>
+                <GlassTooltip
+                  label="About Time to Copy"
+                  content={`Median time this wallet holds a token before selling. Needs at least ${audit.required_min_copy_window_sec}s for your ${copyLatencySec}s copy speed.`}
+                />
+              </div>
               <div className="kpi-value">
                 {audit.median_copy_window_sec !== null ? `${audit.median_copy_window_sec}s` : "N/A"}
               </div>
-              <div className="kpi-sub">Required min: {audit.required_min_copy_window_sec}s</div>
+              <div className="kpi-sub">Needs {audit.required_min_copy_window_sec}s+ to copy</div>
             </div>
           </section>
 
-          {/* Forensic Flags + Composable Onchain PDA / Memo Attestation */}
-          <div className="app-two-col">
-            <section className="panel">
-              <div className="panel-heading">
-                <span>Forensic Flags</span>
-                <span className="meta-kv">{audit.flags.length} detected</span>
-              </div>
+          {/* Plain-English Red Flags */}
+          <section className="panel" style={{ marginBottom: "16px" }}>
+            <div className="panel-heading">
+              <span>What We Found</span>
+              <span className="meta-kv">
+                {audit.flags.length === 0 ? "All clear" : `${audit.flags.length} warning${audit.flags.length > 1 ? "s" : ""}`}
+              </span>
+            </div>
 
-              {audit.flags.length === 0 ? (
-                <div
-                  className="flag-card"
-                  style={{ background: "var(--verified-bg)", borderColor: "var(--verified-border)" }}
-                >
-                  <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
-                    No transfer-seeded supply, dev handoff, anomalous wash loop, or sniper flags
-                    detected.
-                  </div>
-                </div>
-              ) : (
-                audit.flags.map((flag, idx) => {
-                  const detail = renderFlagDetails(flag);
-                  return (
-                    <div key={`${flag.code}-${idx}`} className="flag-card">
-                      <div className="flag-header">
-                        <span
-                          className={`flag-title ${
-                            detail.severity === "warn" ? "flag-title-warn" : ""
-                          }`}
-                        >
-                          {detail.title}
-                        </span>
-                      </div>
-                      <div className="flag-desc">{detail.summary}</div>
-                      {detail.meta.length > 0 && (
-                        <div className="flag-meta">
-                          {detail.meta.map((item) => (
-                            <span key={item} className="meta-kv">
-                              {item}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-
+            {audit.flags.length === 0 ? (
               <div
+                className="flag-card"
                 style={{
-                  marginTop: "14px",
-                  paddingTop: "12px",
-                  borderTop: "1px solid var(--border)",
-                  display: "flex",
-                  flexWrap: "wrap",
-                  alignItems: "center",
-                  gap: "6px",
-                  fontSize: "12px",
-                  color: "var(--ink-secondary)",
+                  background: "var(--verified-bg)",
+                  borderColor: "var(--verified-border)",
+                  marginBottom: 0,
                 }}
               >
-                <strong style={{ color: "var(--ink)" }}>Launchpads:</strong>
-                {audit.launchpads_detected.length > 0 ? (
-                  audit.launchpads_detected.map((lp) => (
-                    <span key={lp} className="meta-kv">
-                      {lp}
-                    </span>
-                  ))
-                ) : (
-                  <span>None detected in window</span>
-                )}
-              </div>
-            </section>
-
-            <section className="panel">
-              <div className="panel-heading">
-                <span>Composable Onchain Verdict (PDA + Memo)</span>
-                <span className="meta-kv">Solana SAS / Memo v1</span>
-              </div>
-
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                Deterministic Verdict PDA (<code>[&quot;voucha_verdict&quot;, wallet]</code>)
-              </div>
-              <div className="code-block">{payload.verdictPda ?? "N/A"}</div>
-
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                SHA-256 Evidence Merkle Root
-              </div>
-              <div className="code-block">{audit.evidence_merkle_root}</div>
-
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                Solana Memo Payload (<code>MemoSq4gq...</code>)
-              </div>
-              <div className="code-block">{payload.memoReceipt}</div>
-
-              {anchor.status === "ready" && (
-                <div
-                  className="flag-card"
-                  style={{ background: "var(--verified-bg)", borderColor: "var(--verified-border)" }}
-                >
-                  <div style={{ fontSize: "13px", fontWeight: 500, color: "#4ade80", marginBottom: "4px" }}>
-                    Unsigned Solana Memo Transaction Ready
-                  </div>
-                  <div className="flag-desc" style={{ marginBottom: "8px" }}>
-                    {anchor.message}
-                  </div>
-                  <div className="code-block" style={{ marginBottom: 0 }}>
-                    {anchor.unsignedTxBase64}
-                  </div>
+                <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
+                  Clean wallet — no free dev transfers, wash loops, or uncopyable sniper behavior found.
                 </div>
-              )}
-
-              {anchor.status === "error" && <div className="error-box">{anchor.message}</div>}
-            </section>
-          </div>
-
-          {/* Token-by-Token Provenance Table */}
-          <section className="panel" style={{ marginBottom: "16px", padding: 0, overflow: "hidden" }}>
-            <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border)" }}>
-              <div className="panel-heading" style={{ marginBottom: 0 }}>
-                <span>Token-by-Token Provenance Breakdown</span>
-                <span className="meta-kv">{audit.token_breakdowns.length} tokens</span>
               </div>
+            ) : (
+              audit.flags.map((flag, idx) => {
+                const detail = humanFlag(flag);
+                return (
+                  <div key={`${flag.code}-${idx}`} className="flag-card">
+                    <div className="flag-header">
+                      <span
+                        className={`flag-title ${detail.severity === "warn" ? "flag-title-warn" : ""}`}
+                        style={{ fontSize: "13.5px", fontWeight: 600 }}
+                      >
+                        {detail.title}
+                      </span>
+                      <GlassTooltip label="Technical flag code" content={detail.technical} />
+                    </div>
+                    <div className="flag-desc">{detail.summary}</div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+
+          {/* Clean Token Breakdown */}
+          <section className="panel" style={{ padding: 0, overflow: "hidden" }}>
+            <div
+              style={{
+                padding: "16px 20px",
+                borderBottom: "1px solid var(--border)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+              }}
+            >
+              <span style={{ fontSize: "14px", fontWeight: 500, color: "var(--ink)" }}>
+                Top Tokens Checked ({audit.token_breakdowns.length})
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setProofModalOpen(true)}
+              >
+                Learn more &amp; Onchain Proof
+              </button>
             </div>
             <div className="table-wrap">
               <table>
@@ -719,11 +760,9 @@ export function VouchaDashboard() {
                   <tr>
                     <th>Token</th>
                     <th>Launchpad</th>
-                    <th className="num-col">Headline PnL</th>
-                    <th className="num-col">Transfer-Seeded</th>
-                    <th className="num-col">Anomalous / Wash</th>
-                    <th className="num-col">Organic PnL</th>
-                    <th className="num-col">Copy Window</th>
+                    <th className="num-col">Claimed</th>
+                    <th className="num-col">Real Profit</th>
+                    <th className="num-col">Hold Time</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -731,35 +770,25 @@ export function VouchaDashboard() {
                     <tr key={tok.token_mint}>
                       <td>
                         <div style={{ fontWeight: 500 }}>{tok.symbol}</div>
-                        <div className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
-                          {shorten(tok.token_mint, 8, 4)}
+                        <div className="mono-copy" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+                          {shorten(tok.token_mint, 6, 4)}
                         </div>
                       </td>
-                      <td className="mono" style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-                        {tok.launchpad ?? "—"}
+                      <td style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>
+                        {tok.launchpad ?? "Solana DEX"}
                       </td>
                       <td className="num-col">{fmtUsd(tok.headline_realized_pnl_usd)}</td>
                       <td
                         className="num-col"
                         style={{
-                          color: tok.transfer_seeded_pnl_usd > 0 ? "#f87171" : "var(--ink-muted)",
+                          color: tok.organic_realized_pnl_usd > 0 ? "#4ade80" : "#f87171",
+                          fontWeight: 500,
                         }}
                       >
-                        {fmtUsd(tok.transfer_seeded_pnl_usd)}
-                      </td>
-                      <td
-                        className="num-col"
-                        style={{
-                          color: tok.anomalous_wash_pnl_usd > 0 ? "#fbbf24" : "var(--ink-muted)",
-                        }}
-                      >
-                        {fmtUsd(tok.anomalous_wash_pnl_usd)}
-                      </td>
-                      <td className="num-col" style={{ color: "#4ade80", fontWeight: 500 }}>
                         {fmtUsd(tok.organic_realized_pnl_usd)}
                       </td>
                       <td className="num-col">
-                        {tok.copy_window_sec !== null ? `${tok.copy_window_sec}s` : "N/A"}
+                        {tok.copy_window_sec !== null ? `${tok.copy_window_sec}s` : "No buy"}
                       </td>
                     </tr>
                   ))}
@@ -768,22 +797,91 @@ export function VouchaDashboard() {
             </div>
           </section>
 
-          {/* CoinGecko Payload Citations */}
-          <section className="panel">
-            <div className="panel-heading">
-              <span>CoinGecko Payload Citations</span>
-              <span className="meta-kv">
-                {audit.citations.length} payloads, {audit.api_calls_made} calls
-              </span>
+          {/* Liquid Glass Technical Proof Modal (for Judges & Power Users) */}
+          <GlassModal
+            open={proofModalOpen}
+            onClose={() => setProofModalOpen(false)}
+            title="Technical Proof & Onchain Receipt"
+            description="Cryptographic hashes, Solana Verdict PDA, Memo v1 payload, and CoinGecko data citations for this audit."
+            footer={
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setProofModalOpen(false)}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleAnchorOnchain}
+                  disabled={anchor.status === "building"}
+                >
+                  {anchor.status === "building" ? "Building Tx..." : "Anchor Proof Onchain"}
+                </button>
+              </>
+            }
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              <div>
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
+                  Solana Verdict PDA
+                </div>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {payload.verdictPda ?? "N/A"}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
+                  SHA-256 Evidence Merkle Root
+                </div>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {audit.evidence_merkle_root}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
+                  Solana Memo Payload
+                </div>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {payload.memoReceipt}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
+                  CoinGecko Payload Citations ({audit.citations.length} payloads, {audit.api_calls_made} calls)
+                </div>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {audit.citations.length === 0
+                    ? "No external payload citations recorded."
+                    : audit.citations
+                        .map((c) => `${c.endpoint} | sha256:${c.sha256}`)
+                        .join("\n")}
+                </div>
+              </div>
+
+              {anchor.status === "ready" && (
+                <div>
+                  <div style={{ fontSize: "12.5px", color: "#4ade80", fontWeight: 500, marginBottom: "6px" }}>
+                    Unsigned Solana Memo Transaction (Base64)
+                  </div>
+                  <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                    {anchor.unsignedTxBase64}
+                  </div>
+                </div>
+              )}
+
+              {anchor.status === "error" && (
+                <div className="error-box" style={{ marginBottom: 0 }}>
+                  {anchor.message}
+                </div>
+              )}
             </div>
-            <div className="code-block" style={{ marginBottom: 0 }}>
-              {audit.citations.length === 0
-                ? "No external payload citations recorded."
-                : audit.citations
-                    .map((c) => `${c.endpoint}  |  sha256:${c.sha256}`)
-                    .join("\n")}
-            </div>
-          </section>
+          </GlassModal>
         </>
       )}
     </div>

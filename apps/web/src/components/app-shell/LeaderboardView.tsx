@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import React, { useEffect, useState } from "react";
+import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
+import { GlassTabs } from "@/components/liquid-glass/GlassTabs";
+import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import type { LeaderboardEntry } from "@/lib/leaderboard";
 
 interface LeaderboardApiData {
@@ -10,14 +13,14 @@ interface LeaderboardApiData {
   totalAudited: number;
 }
 
-const LAUNCHPAD_FILTERS = [
-  "all",
-  "pump-fun",
-  "letsbonk-fun",
-  "meteora-dbc",
-  "bags-fm",
-  "raydium-launchlab",
-];
+const LAUNCHPAD_OPTIONS = [
+  { value: "all", label: "All Launchpads" },
+  { value: "pump-fun", label: "Pump.fun" },
+  { value: "letsbonk-fun", label: "LetsBonk.fun" },
+  { value: "meteora-dbc", label: "Meteora DBC" },
+  { value: "bags-fm", label: "Bags.fm" },
+  { value: "raydium-launchlab", label: "Raydium LaunchLab" },
+] as const;
 
 function fmtUsd(value: number): string {
   return `$${value.toLocaleString("en-US", {
@@ -56,11 +59,11 @@ export function LeaderboardView() {
   const rows = tab === "verified" ? (data?.verified ?? []) : (data?.debunked ?? []);
   const verifiedCount = data?.verified.length ?? 0;
   const debunkedCount = data?.debunked.length ?? 0;
-  const totalStagedDeducted = (data?.debunked ?? []).reduce(
+  const totalFakeCaught = (data?.debunked ?? []).reduce(
     (sum, r) => sum + Math.max(0, r.headlineRealizedPnlUsd - r.organicRealizedPnlUsd),
     0,
   );
-  const avgVerifiedOrpr =
+  const avgRealShare =
     verifiedCount > 0
       ? ((data?.verified ?? []).reduce((s, r) => s + r.organicProfitRatio, 0) / verifiedCount) * 100
       : 0;
@@ -69,32 +72,32 @@ export function LeaderboardView() {
     <>
       <section className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">Total Audited Wallets</div>
+          <div className="kpi-label">Wallets Checked</div>
           <div className="kpi-value">{data?.totalAudited ?? 0}</div>
-          <div className="kpi-sub">Indexed across 20 Solana launchpads</div>
+          <div className="kpi-sub">Across 20 Solana launchpads</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Voucha Verified</div>
+          <div className="kpi-label">Safe to Copy</div>
           <div className="kpi-value" style={{ color: "#4ade80" }}>
             {verifiedCount}
           </div>
-          <div className="kpi-sub">Avg ORPR: {avgVerifiedOrpr.toFixed(1)}%</div>
+          <div className="kpi-sub">Avg {avgRealShare.toFixed(0)}% real profit</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Staged PnL Debunked</div>
+          <div className="kpi-label">Fake PnL Caught</div>
           <div className="kpi-value" style={{ color: "#f87171" }}>
             {debunkedCount}
           </div>
-          <div className="kpi-sub">Transfer-seeded, wash, or sniper</div>
+          <div className="kpi-sub">Seeded, wash, or snipers</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Staged Profit Deducted</div>
-          <div className="kpi-value">{fmtUsd(totalStagedDeducted)}</div>
-          <div className="kpi-sub">Headline minus verified organic PnL</div>
+          <div className="kpi-label">Fake Profit Removed</div>
+          <div className="kpi-value">{fmtUsd(totalFakeCaught)}</div>
+          <div className="kpi-sub">Claimed minus real profit</div>
         </div>
       </section>
 
-      <section className="panel" style={{ padding: 0, overflow: "hidden" }}>
+      <section className="panel" style={{ padding: 0, overflow: "visible" }}>
         <div
           style={{
             padding: "16px 20px",
@@ -106,44 +109,25 @@ export function LeaderboardView() {
             gap: "12px",
           }}
         >
-          <div className="segmented-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "verified"}
-              className={`segmented-tab ${tab === "verified" ? "segmented-tab-active" : ""}`}
-              onClick={() => setTab("verified")}
-            >
-              <span className="status-dot" style={{ background: "var(--verified)" }} />
-              Voucha Verified ({verifiedCount})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "debunked"}
-              className={`segmented-tab ${tab === "debunked" ? "segmented-tab-active" : ""}`}
-              onClick={() => setTab("debunked")}
-            >
-              <span className="status-dot" style={{ background: "var(--refuse)" }} />
-              Staged PnL Debunked ({debunkedCount})
-            </button>
-          </div>
+          <GlassTabs
+            ariaLabel="Leaderboard category"
+            value={tab}
+            onValueChange={setTab}
+            options={[
+              { value: "verified", label: `Safe to Copy (${verifiedCount})`, dotColor: "var(--verified)" },
+              { value: "debunked", label: `Fake PnL Caught (${debunkedCount})`, dotColor: "var(--refuse)" },
+            ]}
+          />
 
-          <div className="presets-row" style={{ marginTop: 0 }}>
-            {LAUNCHPAD_FILTERS.map((lp) => (
-              <button
-                key={lp}
-                type="button"
-                className={`preset-btn mono ${launchpad === lp ? "preset-btn-active" : ""}`}
-                onClick={() => {
-                  setLaunchpad(lp);
-                  void fetchBoard(lp);
-                }}
-              >
-                {lp}
-              </button>
-            ))}
-          </div>
+          <GlassSelect
+            ariaLabel="Filter by launchpad"
+            value={launchpad}
+            options={LAUNCHPAD_OPTIONS}
+            onValueChange={(lp) => {
+              setLaunchpad(lp);
+              void fetchBoard(lp);
+            }}
+          />
         </div>
 
         <div className="table-wrap">
@@ -151,26 +135,33 @@ export function LeaderboardView() {
             <thead>
               <tr>
                 <th>Trader</th>
-                <th>Launchpads</th>
-                <th className="num-col">Headline PnL</th>
-                <th className="num-col">Organic PnL</th>
-                <th className="num-col">ORPR</th>
-                <th className="num-col">Copy Window</th>
-                <th>Primary Status</th>
-                <th className="num-col">Action</th>
+                <th className="num-col">Claimed</th>
+                <th className="num-col">Real Profit</th>
+                <th className="num-col">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                    Real Share
+                    <GlassTooltip
+                      label="About Real Share"
+                      content="Percentage of claimed profits that came from genuine DEX buys (ORPR)."
+                    />
+                  </span>
+                </th>
+                <th className="num-col">Hold Time</th>
+                <th>Status</th>
+                <th className="num-col">Check</th>
               </tr>
             </thead>
             <tbody>
               {loading && rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ color: "var(--ink-secondary)", textAlign: "center" }}>
+                  <td colSpan={7} style={{ color: "var(--ink-secondary)", textAlign: "center" }}>
                     Loading leaderboard...
                   </td>
                 </tr>
               ) : rows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} style={{ color: "var(--ink-secondary)", textAlign: "center" }}>
-                    No wallets in this tab for launchpad filter &quot;{launchpad}&quot;.
+                  <td colSpan={7} style={{ color: "var(--ink-secondary)", textAlign: "center" }}>
+                    No wallets found for this launchpad filter.
                   </td>
                 </tr>
               ) : (
@@ -178,17 +169,8 @@ export function LeaderboardView() {
                   <tr key={row.walletAddress}>
                     <td>
                       <div style={{ fontWeight: 500 }}>{row.displayName}</div>
-                      <div className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+                      <div className="mono-copy" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
                         {shorten(row.walletAddress)}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
-                        {row.launchpads.map((lp) => (
-                          <span key={lp} className="meta-kv">
-                            {lp}
-                          </span>
-                        ))}
                       </div>
                     </td>
                     <td className="num-col">{fmtUsd(row.headlineRealizedPnlUsd)}</td>
@@ -207,9 +189,11 @@ export function LeaderboardView() {
                     </td>
                     <td>
                       {row.primaryFlag ? (
-                        <span className="badge badge-block">{row.primaryFlag}</span>
+                        <span className="badge badge-block">
+                          {row.primaryFlag === "UNCOPYABLE_SNIPER" ? "Too Fast" : "Fake PnL"}
+                        </span>
                       ) : (
-                        <span className="badge badge-allow">COPYABLE</span>
+                        <span className="badge badge-allow">Copyable</span>
                       )}
                     </td>
                     <td className="num-col">
@@ -217,7 +201,7 @@ export function LeaderboardView() {
                         href={`/app?wallet=${encodeURIComponent(row.walletAddress)}`}
                         className="btn btn-ghost btn-sm"
                       >
-                        Inspect
+                        Open
                       </Link>
                     </td>
                   </tr>

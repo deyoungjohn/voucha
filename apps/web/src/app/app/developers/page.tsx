@@ -7,10 +7,10 @@ export default function DevelopersPage() {
     <>
       <AppPageHeader
         title="Developers & MCP"
-        description="Connect AI agents via Model Context Protocol (voucha-mcp), call the x402 REST gate, or embed Solana Actions Blinks."
+        description="Plug Voucha into Claude, Cursor, or your own Solana copy-trading bot in under two minutes."
         action={
           <Link href="/docs" className="btn btn-sm">
-            Full Reference Docs
+            Full Docs
           </Link>
         }
       />
