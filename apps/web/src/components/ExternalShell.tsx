@@ -1,6 +1,5 @@
 import Link from "next/link";
 import React from "react";
-import { ThemeToggle } from "./ThemeToggle";
 
 interface ExternalShellProps {
   activePath: "/" | "/user-guide" | "/docs";
@@ -32,8 +31,7 @@ export function ExternalShell({ activePath, children }: ExternalShellProps) {
             </nav>
           </div>
           <div className="header-actions">
-            <ThemeToggle variant="circle" start="top-right" />
-            <Link href="/app" className="btn btn-primary btn-sm">
+            <Link href="/app" className="btn btn-contrast btn-sm">
               Launch App
             </Link>
           </div>
@@ -46,11 +44,16 @@ export function ExternalShell({ activePath, children }: ExternalShellProps) {
         <div className="container">
           <div className="footer-grid">
             <div>
-              <Link href="/" className="logo-tile" aria-label="Voucha Home" style={{ marginBottom: "14px" }}>
+              <Link
+                href="/"
+                className="logo-tile"
+                aria-label="Voucha Home"
+                style={{ marginBottom: "14px" }}
+              >
                 <img src="/voucha.svg" alt="Voucha" />
               </Link>
-              <p style={{ fontSize: "14px", color: "var(--ink-secondary)", maxWidth: "36ch" }}>
-                Deterministic Solana smart-money veracity agent and copy-trade gate across
+              <p style={{ fontSize: "13.5px", color: "var(--ink-secondary)", maxWidth: "36ch" }}>
+                Autonomous Solana smart-money veracity agent and copy-trade gate across
                 CoinGecko-indexed Solana launchpads.
               </p>
             </div>
@@ -91,7 +94,11 @@ export function ExternalShell({ activePath, children }: ExternalShellProps) {
                   </a>
                 </li>
                 <li>
-                  <a href="https://docs.coingecko.com/reference/onchain-wallets-overview" target="_blank" rel="noreferrer">
+                  <a
+                    href="https://docs.coingecko.com/reference/onchain-wallets-overview"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
                     CoinGecko Wallet API
                   </a>
                 </li>

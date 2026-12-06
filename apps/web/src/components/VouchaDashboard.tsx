@@ -1,12 +1,22 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import type { VouchaAuditResult, VouchaFlag } from "@voucha/core";
+import React, { useEffect, useRef, useState } from "react";
+import type {
+  DetectedTradingPlatform,
+  ExtractedScreenshotClaim,
+  ScreenshotReconciliationResult,
+  SolanaIdentity,
+  VouchaAuditResult,
+  VouchaFlag,
+} from "@voucha/core";
+import type { LeaderboardEntry } from "@/lib/leaderboard";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 
 interface AuditApiPayload {
   mode: "live" | "showcase";
   paymentMode: string;
+  identity: SolanaIdentity;
+  verdictPda: string | null;
   audit: VouchaAuditResult;
   memoReceipt: string;
   receiptHash: string;
@@ -18,6 +28,21 @@ interface AnchorState {
   message?: string;
   unsignedTxBase64?: string;
 }
+
+interface LeaderboardApiData {
+  verified: LeaderboardEntry[];
+  debunked: LeaderboardEntry[];
+  totalAudited: number;
+}
+
+const LEADERBOARD_LAUNCHPAD_FILTERS = [
+  "all",
+  "pump-fun",
+  "letsbonk-fun",
+  "meteora-dbc",
+  "bags-fm",
+  "raydium-launchlab",
+];
 
 function fmtUsd(value: number): string {
   return `$${value.toLocaleString("en-US", {
@@ -34,31 +59,21 @@ function shorten(addr: string, head = 6, tail = 4): string {
 function verdictStyle(verdict: VouchaAuditResult["verdict"]): {
   banner: string;
   badge: string;
-  barColor: string;
   pnlColor: string;
 } {
   if (verdict === "VERIFIED_COPYABLE") {
-    return {
-      banner: "verdict-allow",
-      badge: "badge-allow",
-      barColor: "var(--allow-solid)",
-      pnlColor: "var(--allow-ink)",
-    };
+    return { banner: "verdict-allow", badge: "badge-allow", pnlColor: "#4ade80" };
   }
   if (verdict === "ORGANIC_BUT_UNCOPYABLE" || verdict === "MIXED_PROVENANCE") {
-    return {
-      banner: "verdict-warn",
-      badge: "badge-warn",
-      barColor: "var(--warn-solid)",
-      pnlColor: "var(--warn-ink)",
-    };
+    return { banner: "verdict-warn", badge: "badge-warn", pnlColor: "#fbbf24" };
   }
-  return {
-    banner: "verdict-block",
-    badge: "badge-block",
-    barColor: "var(--block-solid)",
-    pnlColor: "var(--block-ink)",
-  };
+  return { banner: "verdict-block", badge: "badge-block", pnlColor: "#f87171" };
+}
+
+function claimVerdictBadge(verdict: ScreenshotReconciliationResult["claim_verdict"]): string {
+  if (verdict === "CLAIM_VERIFIED") return "badge-allow";
+  if (verdict === "CLAIM_EXAGGERATED") return "badge-warn";
+  return "badge-block";
 }
 
 function renderFlagDetails(flag: VouchaFlag): {
@@ -129,6 +144,36 @@ function renderFlagDetails(flag: VouchaFlag): {
   }
 }
 
+/**
+ * Compresses an uploaded PnL screenshot client-side to max 1024px WebP (~50-80KB)
+ * per Upgrade 1 before posting to POST /api/v1/audit/screenshot.
+ */
+async function compressImageToWebpBase64(file: File): Promise<string> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Failed to read image file."));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error("Invalid image file."));
+    el.src = dataUrl;
+  });
+
+  const maxDim = 1024;
+  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return dataUrl;
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/webp", 0.82);
+}
+
 export function VouchaDashboard() {
   const [walletInput, setWalletInput] = useState<string>(SHOWCASE_PRESETS[0].walletAddress);
   const [copyLatencySec, setCopyLatencySec] = useState<number>(5);
@@ -137,6 +182,33 @@ export function VouchaDashboard() {
   const [payload, setPayload] = useState<AuditApiPayload | null>(null);
   const [anchor, setAnchor] = useState<AnchorState>({ status: "idle" });
   const [copiedBlink, setCopiedBlink] = useState<boolean>(false);
+
+  // Upgrade 1: Screenshot-to-Audit state & editable claim chips
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [screenshotLoading, setScreenshotLoading] = useState<boolean>(false);
+  const [extractedClaim, setExtractedClaim] = useState<ExtractedScreenshotClaim | null>(null);
+  const [claimReconciliation, setClaimReconciliation] =
+    useState<ScreenshotReconciliationResult | null>(null);
+  const [extractionMode, setExtractionMode] = useState<string | null>(null);
+
+  // Upgrade 2: Two-Sided Open Leaderboard state
+  const [leaderboard, setLeaderboard] = useState<LeaderboardApiData | null>(null);
+  const [lbTab, setLbTab] = useState<"verified" | "debunked">("verified");
+  const [lbLaunchpad, setLbLaunchpad] = useState<string>("all");
+
+  async function refreshLeaderboard(launchpad = lbLaunchpad) {
+    try {
+      const res = await fetch(
+        `/api/v1/leaderboard?launchpad=${encodeURIComponent(launchpad)}`,
+      );
+      if (res.ok) {
+        const data = (await res.json()) as LeaderboardApiData;
+        setLeaderboard(data);
+      }
+    } catch {
+      // Non-blocking leaderboard refresh
+    }
+  }
 
   async function runAudit(targetWallet: string, latency: number) {
     const trimmed = targetWallet.trim();
@@ -154,6 +226,7 @@ export function VouchaDashboard() {
         setPayload(null);
       } else {
         setPayload(data as AuditApiPayload);
+        void refreshLeaderboard(lbLaunchpad);
       }
     } catch (err) {
       setError((err as Error).message);
@@ -165,7 +238,63 @@ export function VouchaDashboard() {
 
   useEffect(() => {
     void runAudit(SHOWCASE_PRESETS[0].walletAddress, 5);
+    void refreshLeaderboard("all");
   }, []);
+
+  async function handleScreenshotUpload(file: File) {
+    setScreenshotLoading(true);
+    setError(null);
+    try {
+      const webpBase64 = await compressImageToWebpBase64(file);
+      const res = await fetch("/api/v1/audit/screenshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: webpBase64,
+          mimeType: "image/webp",
+          walletAddress: walletInput.trim() || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Screenshot verification failed.");
+        return;
+      }
+      setExtractedClaim(data.extractedClaim as ExtractedScreenshotClaim);
+      setClaimReconciliation(data.reconciliation as ScreenshotReconciliationResult | null);
+      setExtractionMode(String(data.extractionMode ?? "manual_or_fallback"));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setScreenshotLoading(false);
+    }
+  }
+
+  async function handleReconcileEditedClaim() {
+    if (!extractedClaim || !walletInput.trim()) return;
+    setScreenshotLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/v1/audit/screenshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress: walletInput.trim(),
+          claimOverride: extractedClaim,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error ?? "Failed to reconcile edited claim.");
+        return;
+      }
+      setClaimReconciliation(data.reconciliation as ScreenshotReconciliationResult | null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setScreenshotLoading(false);
+    }
+  }
 
   async function handleAnchorOnchain() {
     if (!payload) return;
@@ -182,7 +311,7 @@ export function VouchaDashboard() {
           const connected = await win.solana.connect();
           signerAccount = connected.publicKey.toString();
         } catch {
-          // Fallback to unsigned preview transaction if wallet prompt is dismissed
+          // Fall back to unsigned preview transaction
         }
       }
 
@@ -221,9 +350,23 @@ export function VouchaDashboard() {
   const audit = payload?.audit;
   const styles = audit ? verdictStyle(audit.verdict) : null;
 
+  // Provenance segmented bar shares
+  const headlineTotal = audit?.headline_realized_pnl_usd ?? 0;
+  const organicPct =
+    headlineTotal > 0 ? Math.min(100, Math.max(0, (audit!.organic_realized_pnl_usd / headlineTotal) * 100)) : 0;
+  const seededTotal =
+    audit?.token_breakdowns.reduce((acc, t) => acc + t.transfer_seeded_pnl_usd, 0) ?? 0;
+  const seededPct =
+    headlineTotal > 0 ? Math.min(100 - organicPct, (seededTotal / headlineTotal) * 100) : 0;
+  const washPct = Math.max(0, 100 - organicPct - seededPct);
+
+  const activeLeaderboardRows =
+    lbTab === "verified" ? (leaderboard?.verified ?? []) : (leaderboard?.debunked ?? []);
+
   return (
-    <div className="container">
-      <section className="card" style={{ marginBottom: "16px" }}>
+    <div className="container-app">
+      {/* Unified Wallet + Screenshot Audit Panel */}
+      <section className="panel" style={{ marginBottom: "16px" }}>
         <form
           className="search-row"
           onSubmit={(e) => {
@@ -238,13 +381,32 @@ export function VouchaDashboard() {
             placeholder="Paste any Solana wallet address (Base58)..."
             aria-label="Solana wallet address"
           />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleScreenshotUpload(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            className="btn"
+            disabled={screenshotLoading}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {screenshotLoading ? "Extracting Card..." : "Upload PnL Screenshot"}
+          </button>
           <button className="btn btn-primary" type="submit" disabled={loading}>
             {loading ? "Auditing..." : "Run Dual-Gate Audit"}
           </button>
         </form>
 
         <div className="presets-row">
-          <span style={{ fontSize: "13px", color: "var(--ink-secondary)" }}>Showcase wallets:</span>
+          <span style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>Showcase wallets:</span>
           {SHOWCASE_PRESETS.map((preset) => (
             <button
               key={preset.id}
@@ -254,6 +416,8 @@ export function VouchaDashboard() {
               }`}
               onClick={() => {
                 setWalletInput(preset.walletAddress);
+                setExtractedClaim(null);
+                setClaimReconciliation(null);
                 void runAudit(preset.walletAddress, copyLatencySec);
               }}
               title={preset.tagline}
@@ -262,6 +426,84 @@ export function VouchaDashboard() {
             </button>
           ))}
         </div>
+
+        {/* Editable Screenshot Claim Chips (Upgrade 1) */}
+        {extractedClaim && (
+          <div className="claim-strip">
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                <span style={{ fontSize: "12.5px", fontWeight: 500 }}>
+                  Extracted Screenshot Claim (click any field to edit)
+                </span>
+                <span className="meta-kv">{extractionMode}</span>
+              </div>
+              {claimReconciliation && (
+                <span className={`badge ${claimVerdictBadge(claimReconciliation.claim_verdict)}`}>
+                  {claimReconciliation.claim_verdict}
+                </span>
+              )}
+            </div>
+
+            <div className="claim-chips-row">
+              <label className="claim-chip">
+                <span>Platform:</span>
+                <input
+                  value={extractedClaim.platform_detected}
+                  onChange={(e) =>
+                    setExtractedClaim({
+                      ...extractedClaim,
+                      platform_detected: e.target.value as DetectedTradingPlatform,
+                    })
+                  }
+                />
+              </label>
+              <label className="claim-chip">
+                <span>Token:</span>
+                <input
+                  value={extractedClaim.token_symbol}
+                  onChange={(e) =>
+                    setExtractedClaim({ ...extractedClaim, token_symbol: e.target.value })
+                  }
+                />
+              </label>
+              <label className="claim-chip">
+                <span>Claimed PnL ($):</span>
+                <input
+                  type="number"
+                  value={extractedClaim.claimed_pnl_usd}
+                  onChange={(e) =>
+                    setExtractedClaim({
+                      ...extractedClaim,
+                      claimed_pnl_usd: Number(e.target.value) || 0,
+                    })
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={handleReconcileEditedClaim}
+                disabled={screenshotLoading}
+              >
+                Reconcile Claim
+              </button>
+            </div>
+
+            {claimReconciliation && (
+              <p style={{ fontSize: "13px", color: "var(--ink-body)", marginTop: "10px" }}>
+                {claimReconciliation.explanation}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="controls-bar">
           <label style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
@@ -284,10 +526,9 @@ export function VouchaDashboard() {
               }}
             />
           </label>
-          <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "14px", flexWrap: "wrap" }}>
             <span>
-              Source:{" "}
-              <strong style={{ color: "var(--ink)" }}>{payload?.mode ?? "ready"}</strong>
+              Source: <strong style={{ color: "var(--ink)" }}>{payload?.mode ?? "ready"}</strong>
             </span>
             <span>
               x402 Gate:{" "}
@@ -299,8 +540,9 @@ export function VouchaDashboard() {
 
       {error && <div className="error-box">{error}</div>}
 
-      {audit && styles && (
+      {audit && styles && payload && (
         <>
+          {/* Dual-Gate Verdict Banner with Resolved .sol Identity */}
           <section className={`verdict-banner ${styles.banner}`}>
             <div style={{ minWidth: 0 }}>
               <div
@@ -312,16 +554,18 @@ export function VouchaDashboard() {
                   marginBottom: "6px",
                 }}
               >
-                <span className={`badge ${styles.badge}`}>{audit.verdict}</span>
-                <span className="badge badge-neutral">
-                  GATE: {audit.copy_trade_gate}
+                <span style={{ fontSize: "18px", fontWeight: 500, color: "var(--ink)" }}>
+                  {payload.identity.displayName}
                 </span>
+                <span className="badge badge-neutral">{payload.identity.attributionSource}</span>
+                <span className={`badge ${styles.badge}`}>{audit.verdict}</span>
+                <span className="badge badge-indigo">GATE: {audit.copy_trade_gate}</span>
               </div>
               <div
                 className="mono"
                 style={{
-                  fontSize: "12.5px",
-                  color: "var(--ink-secondary)",
+                  fontSize: "12px",
+                  color: "var(--ink-muted)",
                   overflowWrap: "anywhere",
                 }}
               >
@@ -343,6 +587,7 @@ export function VouchaDashboard() {
             </div>
           </section>
 
+          {/* 4-Metric Tabular KPI Strip + Segmented PnL Provenance Bar */}
           <section className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label">Headline Realized PnL</div>
@@ -361,14 +606,10 @@ export function VouchaDashboard() {
             <div className="kpi-card">
               <div className="kpi-label">Organic Profit Ratio (ORPR)</div>
               <div className="kpi-value">{(audit.organic_profit_ratio * 100).toFixed(2)}%</div>
-              <div className="progress-track">
-                <div
-                  className="progress-fill"
-                  style={{
-                    width: `${Math.min(100, Math.max(2, audit.organic_profit_ratio * 100))}%`,
-                    background: styles.barColor,
-                  }}
-                />
+              <div className="provenance-bar" title="Green: Organic | Red: Transfer-Seeded | Amber: Wash/Anomalous">
+                <div style={{ width: `${organicPct}%`, background: "var(--verified)" }} />
+                <div style={{ width: `${seededPct}%`, background: "var(--refuse)" }} />
+                <div style={{ width: `${washPct}%`, background: "var(--warning)" }} />
               </div>
             </div>
 
@@ -381,8 +622,9 @@ export function VouchaDashboard() {
             </div>
           </section>
 
+          {/* Forensic Flags + Composable Onchain PDA / Memo Attestation */}
           <div className="app-two-col">
-            <section className="card">
+            <section className="panel">
               <div className="panel-heading">
                 <span>Forensic Flags</span>
                 <span className="meta-kv">{audit.flags.length} detected</span>
@@ -391,9 +633,9 @@ export function VouchaDashboard() {
               {audit.flags.length === 0 ? (
                 <div
                   className="flag-card"
-                  style={{ background: "var(--allow-bg)", borderColor: "var(--allow-border)" }}
+                  style={{ background: "var(--verified-bg)", borderColor: "var(--verified-border)" }}
                 >
-                  <div className="flag-desc" style={{ color: "var(--allow-ink)", fontWeight: 500 }}>
+                  <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
                     No transfer-seeded supply, dev handoff, anomalous wash loop, or sniper flags
                     detected.
                   </div>
@@ -453,11 +695,16 @@ export function VouchaDashboard() {
               </div>
             </section>
 
-            <section className="card">
+            <section className="panel">
               <div className="panel-heading">
-                <span>Onchain Attestation &amp; Receipt</span>
-                <span className="meta-kv">Solana Memo v1</span>
+                <span>Composable Onchain Verdict (PDA + Memo)</span>
+                <span className="meta-kv">Solana SAS / Memo v1</span>
               </div>
+
+              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
+                Deterministic Verdict PDA (<code>[&quot;voucha_verdict&quot;, wallet]</code>)
+              </div>
+              <div className="code-block">{payload.verdictPda ?? "N/A"}</div>
 
               <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
                 SHA-256 Evidence Merkle Root
@@ -465,23 +712,16 @@ export function VouchaDashboard() {
               <div className="code-block">{audit.evidence_merkle_root}</div>
 
               <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                Memo Payload (<code>MemoSq4gq...</code>)
+                Solana Memo Payload (<code>MemoSq4gq...</code>)
               </div>
               <div className="code-block">{payload.memoReceipt}</div>
 
               {anchor.status === "ready" && (
                 <div
                   className="flag-card"
-                  style={{ background: "var(--allow-bg)", borderColor: "var(--allow-border)" }}
+                  style={{ background: "var(--verified-bg)", borderColor: "var(--verified-border)" }}
                 >
-                  <div
-                    style={{
-                      fontSize: "13px",
-                      fontWeight: 600,
-                      color: "var(--allow-ink)",
-                      marginBottom: "4px",
-                    }}
-                  >
+                  <div style={{ fontSize: "13px", fontWeight: 500, color: "#4ade80", marginBottom: "4px" }}>
                     Unsigned Solana Memo Transaction Ready
                   </div>
                   <div className="flag-desc" style={{ marginBottom: "8px" }}>
@@ -497,7 +737,8 @@ export function VouchaDashboard() {
             </section>
           </div>
 
-          <section className="card" style={{ marginBottom: "16px", padding: 0, overflow: "hidden" }}>
+          {/* Token-by-Token Provenance Table */}
+          <section className="panel" style={{ marginBottom: "16px", padding: 0, overflow: "hidden" }}>
             <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--border)" }}>
               <div className="panel-heading" style={{ marginBottom: 0 }}>
                 <span>Token-by-Token Provenance Breakdown</span>
@@ -510,18 +751,18 @@ export function VouchaDashboard() {
                   <tr>
                     <th>Token</th>
                     <th>Launchpad</th>
-                    <th>Headline PnL</th>
-                    <th>Transfer-Seeded</th>
-                    <th>Anomalous / Wash</th>
-                    <th>Organic PnL</th>
-                    <th>Copy Window</th>
+                    <th className="num-col">Headline PnL</th>
+                    <th className="num-col">Transfer-Seeded</th>
+                    <th className="num-col">Anomalous / Wash</th>
+                    <th className="num-col">Organic PnL</th>
+                    <th className="num-col">Copy Window</th>
                   </tr>
                 </thead>
                 <tbody>
                   {audit.token_breakdowns.map((tok) => (
                     <tr key={tok.token_mint}>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{tok.symbol}</div>
+                        <div style={{ fontWeight: 500 }}>{tok.symbol}</div>
                         <div className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
                           {shorten(tok.token_mint, 8, 4)}
                         </div>
@@ -529,33 +770,27 @@ export function VouchaDashboard() {
                       <td className="mono" style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
                         {tok.launchpad ?? "—"}
                       </td>
-                      <td className="mono">{fmtUsd(tok.headline_realized_pnl_usd)}</td>
+                      <td className="num-col">{fmtUsd(tok.headline_realized_pnl_usd)}</td>
                       <td
-                        className="mono"
+                        className="num-col"
                         style={{
-                          color:
-                            tok.transfer_seeded_pnl_usd > 0
-                              ? "var(--block-ink)"
-                              : "var(--ink-muted)",
+                          color: tok.transfer_seeded_pnl_usd > 0 ? "#f87171" : "var(--ink-muted)",
                         }}
                       >
                         {fmtUsd(tok.transfer_seeded_pnl_usd)}
                       </td>
                       <td
-                        className="mono"
+                        className="num-col"
                         style={{
-                          color:
-                            tok.anomalous_wash_pnl_usd > 0
-                              ? "var(--warn-ink)"
-                              : "var(--ink-muted)",
+                          color: tok.anomalous_wash_pnl_usd > 0 ? "#fbbf24" : "var(--ink-muted)",
                         }}
                       >
                         {fmtUsd(tok.anomalous_wash_pnl_usd)}
                       </td>
-                      <td className="mono" style={{ color: "var(--allow-ink)", fontWeight: 600 }}>
+                      <td className="num-col" style={{ color: "#4ade80", fontWeight: 500 }}>
                         {fmtUsd(tok.organic_realized_pnl_usd)}
                       </td>
-                      <td className="mono">
+                      <td className="num-col">
                         {tok.copy_window_sec !== null ? `${tok.copy_window_sec}s` : "N/A"}
                       </td>
                     </tr>
@@ -565,7 +800,142 @@ export function VouchaDashboard() {
             </div>
           </section>
 
-          <section className="card">
+          {/* Upgrade 2: Live Two-Sided Open Leaderboard */}
+          <section className="panel" style={{ marginBottom: "16px", padding: 0, overflow: "hidden" }}>
+            <div
+              style={{
+                padding: "16px 20px",
+                borderBottom: "1px solid var(--border)",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+              }}
+            >
+              <div className="segmented-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={lbTab === "verified"}
+                  className={`segmented-tab ${lbTab === "verified" ? "segmented-tab-active" : ""}`}
+                  onClick={() => setLbTab("verified")}
+                >
+                  <span className="status-dot" style={{ background: "var(--verified)" }} />
+                  Voucha Verified ({leaderboard?.verified.length ?? 0})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={lbTab === "debunked"}
+                  className={`segmented-tab ${lbTab === "debunked" ? "segmented-tab-active" : ""}`}
+                  onClick={() => setLbTab("debunked")}
+                >
+                  <span className="status-dot" style={{ background: "var(--refuse)" }} />
+                  Staged PnL Debunked ({leaderboard?.debunked.length ?? 0})
+                </button>
+              </div>
+
+              <div className="presets-row">
+                {LEADERBOARD_LAUNCHPAD_FILTERS.map((lp) => (
+                  <button
+                    key={lp}
+                    type="button"
+                    className={`preset-btn mono ${lbLaunchpad === lp ? "preset-btn-active" : ""}`}
+                    onClick={() => {
+                      setLbLaunchpad(lp);
+                      void refreshLeaderboard(lp);
+                    }}
+                  >
+                    {lp}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Trader</th>
+                    <th>Launchpads</th>
+                    <th className="num-col">Headline PnL</th>
+                    <th className="num-col">Organic PnL</th>
+                    <th className="num-col">ORPR</th>
+                    <th className="num-col">Copy Window</th>
+                    <th>Primary Status</th>
+                    <th className="num-col">Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activeLeaderboardRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ color: "var(--ink-secondary)", textAlign: "center" }}>
+                        No wallets in this tab for launchpad filter &quot;{lbLaunchpad}&quot;.
+                      </td>
+                    </tr>
+                  ) : (
+                    activeLeaderboardRows.map((row) => (
+                      <tr key={row.walletAddress}>
+                        <td>
+                          <div style={{ fontWeight: 500 }}>{row.displayName}</div>
+                          <div className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+                            {shorten(row.walletAddress)}
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                            {row.launchpads.map((lp) => (
+                              <span key={lp} className="meta-kv">
+                                {lp}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className="num-col">{fmtUsd(row.headlineRealizedPnlUsd)}</td>
+                        <td
+                          className="num-col"
+                          style={{
+                            color: row.verdict === "VERIFIED_COPYABLE" ? "#4ade80" : "#f87171",
+                            fontWeight: 500,
+                          }}
+                        >
+                          {fmtUsd(row.organicRealizedPnlUsd)}
+                        </td>
+                        <td className="num-col">{(row.organicProfitRatio * 100).toFixed(1)}%</td>
+                        <td className="num-col">
+                          {row.medianCopyWindowSec !== null ? `${row.medianCopyWindowSec}s` : "N/A"}
+                        </td>
+                        <td>
+                          {row.primaryFlag ? (
+                            <span className="badge badge-block">{row.primaryFlag}</span>
+                          ) : (
+                            <span className="badge badge-allow">COPYABLE</span>
+                          )}
+                        </td>
+                        <td className="num-col">
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => {
+                              setWalletInput(row.walletAddress);
+                              void runAudit(row.walletAddress, copyLatencySec);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                          >
+                            Inspect
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* CoinGecko Payload Citations */}
+          <section className="panel">
             <div className="panel-heading">
               <span>CoinGecko Payload Citations</span>
               <span className="meta-kv">

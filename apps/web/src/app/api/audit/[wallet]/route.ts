@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
+import { resolveSolanaIdentity } from "@voucha/core";
 import { formatGroundedForensicReport } from "@voucha/mcp";
 import {
+  deriveVouchaVerdictPda,
   encodeSolanaMemoReceipt,
   verifyX402Payment,
   type SolanaX402Network,
 } from "@voucha/solana";
+import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { resolveWalletAudit } from "@/lib/showcase";
 
 const consumedX402Signatures = new Set<string>();
@@ -54,13 +57,28 @@ export async function GET(
 
   try {
     const { audit, mode } = await resolveWalletAudit(wallet, userCopyLatencySec);
+    const identity = await resolveSolanaIdentity(wallet, {
+      skipRemoteLookup: mode === "showcase",
+    });
+    await recordLeaderboardAudit(audit, identity);
+
     const { memoText, receiptHash } = encodeSolanaMemoReceipt(audit);
     const groundedReport = formatGroundedForensicReport(audit);
+
+    let verdictPda: string | null = null;
+    try {
+      const [pda] = deriveVouchaVerdictPda(wallet);
+      verdictPda = pda.toBase58();
+    } catch {
+      verdictPda = null;
+    }
 
     return NextResponse.json(
       {
         mode,
         paymentMode: paymentCheck.mode,
+        identity,
+        verdictPda,
         audit,
         memoReceipt: memoText,
         receiptHash,
