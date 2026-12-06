@@ -237,7 +237,15 @@ export function VouchaDashboard() {
   }
 
   useEffect(() => {
-    void runAudit(SHOWCASE_PRESETS[0].walletAddress, 5);
+    const paramWallet =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("wallet")?.trim()
+        : null;
+    const initialWallet = paramWallet && paramWallet.length >= 32
+      ? paramWallet
+      : SHOWCASE_PRESETS[0].walletAddress;
+    setWalletInput(initialWallet);
+    void runAudit(initialWallet, 5);
     void refreshLeaderboard("all");
   }, []);
 
