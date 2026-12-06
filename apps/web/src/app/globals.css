@@ -987,3 +987,443 @@ tr:last-child td {
     grid-template-columns: 1fr;
   }
 }
+
+/* ==================== Nomu Section-by-Section Landing Architecture (Linear Dark Tokens Only) ==================== */
+
+.nomu-hero {
+  padding: 64px 0 48px;
+  background-color: var(--bg-deep);
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 48px 48px;
+  border-bottom: 1px solid var(--border);
+}
+
+.nomu-eyebrow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--ink-secondary);
+  margin-bottom: 20px;
+}
+
+.nomu-accent-text {
+  color: var(--primary);
+}
+
+.nomu-banner-wrap {
+  padding: 40px 0 24px;
+}
+
+.nomu-announcement-bar {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 28px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.nomu-centered-section {
+  padding: 64px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.nomu-centered-head {
+  text-align: center;
+  max-width: 680px;
+  margin: 0 auto 36px;
+}
+
+.nomu-stage-card {
+  max-width: 960px;
+  margin: 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.nomu-stage-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.nomu-stage-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 14px 8px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.nomu-stage-tab:hover {
+  color: var(--ink);
+  background: var(--elevated);
+}
+
+.nomu-stage-tab-active {
+  color: var(--ink);
+  background: var(--surface);
+  border-bottom-color: var(--primary);
+}
+
+.nomu-stage-num {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.nomu-stage-tab-active .nomu-stage-num {
+  color: var(--primary);
+}
+
+.nomu-stage-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  padding: 28px;
+  align-items: center;
+}
+
+.nomu-stage-right {
+  background: var(--elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nomu-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.nomu-stage-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.nomu-logo-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  margin-bottom: 36px;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.nomu-showcase-strip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 40px;
+}
+
+.nomu-mini-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.nomu-mini-card:hover {
+  background: var(--elevated);
+  border-color: var(--border-strong);
+}
+
+.nomu-big-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 64px;
+  margin-bottom: 28px;
+  text-align: center;
+}
+
+.nomu-big-stat-val {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.nomu-big-stat-label {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  margin-top: 4px;
+}
+
+/* 4-Row Alternating Zig-Zag Features */
+.nomu-zigzag-section {
+  padding: 64px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.nomu-zigzag-row {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: 48px;
+  align-items: center;
+  margin-bottom: 72px;
+}
+
+.nomu-zigzag-row:last-of-type {
+  margin-bottom: 40px;
+}
+
+.nomu-zigzag-reverse .nomu-zigzag-text {
+  order: 2;
+}
+
+.nomu-zigzag-reverse .nomu-zigzag-visual {
+  order: 1;
+}
+
+.nomu-check-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.nomu-check-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink-body);
+}
+
+.nomu-split-visual {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+/* Mission Card */
+.nomu-mission-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 40px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: 40px;
+  align-items: center;
+}
+
+.nomu-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+/* FAQ Accordion */
+.nomu-faq-list {
+  max-width: 820px;
+  margin: 0 auto;
+}
+
+.nomu-faq-item {
+  border-bottom: 1px solid var(--border);
+}
+
+.nomu-faq-item summary {
+  list-style: none;
+  padding: 20px 0;
+  font-size: 15.5px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.nomu-faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+.nomu-faq-item summary::after {
+  content: "+";
+  font-family: var(--font-mono);
+  color: var(--ink-secondary);
+  font-size: 16px;
+}
+
+.nomu-faq-item[open] summary::after {
+  content: "-";
+  color: var(--primary);
+}
+
+.nomu-faq-answer {
+  padding: 0 0 20px;
+  font-size: 14px;
+  color: var(--ink-secondary);
+  line-height: 1.65;
+  max-width: 72ch;
+}
+
+/* Pre-Footer Capability Cloud */
+.nomu-closing-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 720px;
+  margin: 0 auto 28px;
+}
+
+/* Nomu-style Bold Rounded Brand Footer Card (Linear Lavender-Indigo #5e6ad2) */
+.nomu-footer-wrap {
+  padding: 24px 0 36px;
+}
+
+.nomu-footer-card {
+  background: var(--primary);
+  color: #ffffff;
+  border-radius: 18px;
+  padding: 40px 36px 32px;
+}
+
+.nomu-footer-top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+  margin-bottom: 40px;
+}
+
+.nomu-footer-input {
+  background: rgba(8, 9, 10, 0.24);
+  border-color: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.nomu-footer-input::placeholder {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.nomu-footer-cols {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 24px;
+  padding-top: 28px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.nomu-footer-col-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.78);
+  margin-bottom: 12px;
+}
+
+.nomu-footer-col-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.nomu-footer-col-list a {
+  color: #ffffff;
+  opacity: 0.92;
+}
+
+.nomu-footer-col-list a:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+.nomu-footer-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 20px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+}
+
+.nomu-footer-meta a {
+  color: var(--accent);
+}
+
+@media (max-width: 1024px) {
+  .nomu-stage-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .nomu-stage-body,
+  .nomu-zigzag-row,
+  .nomu-mission-card,
+  .nomu-split-visual,
+  .nomu-footer-top {
+    grid-template-columns: 1fr;
+  }
+
+  .nomu-zigzag-reverse .nomu-zigzag-text,
+  .nomu-zigzag-reverse .nomu-zigzag-visual {
+    order: initial;
+  }
+
+  .nomu-showcase-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .nomu-footer-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .nomu-showcase-strip,
+  .nomu-check-grid {
+    grid-template-columns: 1fr;
+  }
+}
