@@ -7,10 +7,10 @@ export default function LeaderboardPage() {
     <>
       <AppPageHeader
         title="Leaderboard"
-        description="Two-sided veracity index ranking copyable organic traders against transfer-seeded, wash-loop, and sniper wallets."
+        description="See which Solana traders actually make copyable profits — and which ones are faking it."
         action={
           <Link href="/app" className="btn btn-primary btn-sm">
-            Audit New Wallet
+            Check a Wallet
           </Link>
         }
       />

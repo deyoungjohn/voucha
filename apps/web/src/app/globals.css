@@ -764,7 +764,7 @@ pre,
 }
 
 .kpi-value {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
   font-size: 24px;
   font-weight: 500;
@@ -819,7 +819,7 @@ pre,
 }
 
 .flag-title {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
   color: #f87171;
@@ -844,7 +844,7 @@ pre,
 }
 
 .meta-kv {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 11px;
   color: var(--ink-secondary);
   background: var(--surface);
@@ -938,7 +938,7 @@ tr:last-child td {
 
 .num-col {
   text-align: right;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .error-box {
@@ -1138,7 +1138,7 @@ tr:last-child td {
   gap: 24px;
   margin-bottom: 36px;
   color: var(--ink-muted);
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 13px;
 }
 
@@ -1176,7 +1176,8 @@ tr:last-child td {
 }
 
 .nomu-big-stat-val {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: 32px;
   font-weight: 600;
   color: var(--ink);
@@ -1911,4 +1912,442 @@ tr:last-child td {
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* ==================== Brand Wordmark + Strictly-Scoped Copyable Monospace ==================== */
+
+.shell-brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  text-decoration: none;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.shell-brand-name {
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.mono-copy {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.copy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: var(--ink-body);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.copy-pill:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+  color: var(--ink);
+}
+
+/* ==================== Liquid Glass Surfaces & Controls (Voucha Dark Adaptation) ==================== */
+
+.lg-glass-surface {
+  background: rgba(20, 21, 24, 0.78);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04);
+}
+
+@keyframes lg-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Liquid Glass Select */
+.lg-select-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 176px;
+}
+
+.lg-select-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.lg-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 36px;
+  padding: 0 12px 0 14px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.lg-select-trigger:hover,
+.lg-select-trigger-open {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.lg-select-value {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lg-select-chevron {
+  opacity: 0.7;
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+
+.lg-select-chevron-open {
+  transform: rotate(180deg);
+}
+
+.lg-select-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: 260px;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  border-radius: 16px;
+  z-index: 65;
+  animation: lg-pop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.lg-select-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: none;
+  background: transparent;
+  color: var(--ink-body);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.lg-select-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+}
+
+.lg-select-item-selected {
+  background: rgba(94, 106, 210, 0.24);
+  color: #ffffff;
+}
+
+/* Liquid Glass Modal */
+.lg-modal-portal {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.lg-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(1, 1, 2, 0.68);
+  backdrop-filter: blur(6px);
+}
+
+.lg-modal-pane {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 640px;
+  max-height: calc(100dvh - 40px);
+  border-radius: 22px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: lg-pop-in 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.lg-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 22px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.lg-modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.lg-modal-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.lg-modal-body {
+  padding: 18px 22px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.lg-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 22px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+/* Liquid Glass Menu / Popover */
+.lg-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.lg-menu-panel {
+  position: absolute;
+  min-width: 248px;
+  padding: 14px;
+  border-radius: 16px;
+  z-index: 65;
+  animation: lg-pop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.lg-menu-up-left {
+  bottom: calc(100% + 10px);
+  left: 0;
+}
+
+.lg-menu-down-right {
+  top: calc(100% + 10px);
+  right: 0;
+}
+
+.lg-menu-down-left {
+  top: calc(100% + 10px);
+  left: 0;
+}
+
+/* Liquid Glass Tabs */
+.lg-tabs-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lg-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.lg-tab-btn:hover {
+  color: var(--ink);
+}
+
+.lg-tab-btn-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+/* Liquid Glass Tooltip (? icon) */
+.lg-tooltip-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.lg-tooltip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.lg-tooltip-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--ink);
+}
+
+.lg-tooltip-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-body);
+  z-index: 75;
+  text-align: left;
+  pointer-events: auto;
+}
+
+/* Liquid Glass Switch & Slider (Canvas Physics) */
+.lg-switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.lg-switch-btn {
+  position: relative;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: none;
+  border-radius: 9999px;
+  outline: none;
+}
+
+.lg-switch-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-hover);
+}
+
+.lg-switch-labels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.lg-switch-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.lg-switch-desc {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.lg-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.lg-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.lg-slider-label {
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
+.lg-slider-val {
+  color: var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-slider-track-area {
+  position: relative;
+  width: 100%;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+  border-radius: 9999px;
+}
+
+.lg-slider-track-area:focus-visible {
+  box-shadow: 0 0 0 2px var(--primary-hover);
 }

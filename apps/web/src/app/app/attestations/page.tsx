@@ -6,8 +6,8 @@ export default function AttestationsPage() {
   return (
     <>
       <AppPageHeader
-        title="Attestations & Blinks"
-        description="Inspect deterministic 117-byte Solana Verdict PDAs, Memo v1 receipts, and shareable Solana Actions Blinks."
+        title="Proofs & Blinks"
+        description="Generate shareable Solana Blink proof cards and verify permanent onchain audit receipts."
         action={
           <Link href="/actions.json" className="btn btn-sm">
             View actions.json

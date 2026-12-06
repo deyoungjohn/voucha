@@ -6,17 +6,12 @@ export default function AppHomePage() {
   return (
     <>
       <AppPageHeader
-        title="Audit Terminal"
-        description="Verify any Solana wallet or uploaded PnL screenshot against Dual-Gate provenance (ORPR) and copyability latency."
+        title="Check a Wallet"
+        description="Paste any Solana wallet or upload a PnL screenshot to see if the profits are real and copyable."
         action={
-          <>
-            <Link href="/app/leaderboard" className="btn btn-sm">
-              Open Leaderboard
-            </Link>
-            <Link href="/app/copy-gate" className="btn btn-primary btn-sm">
-              Test Copy-Gate
-            </Link>
-          </>
+          <Link href="/app/leaderboard" className="btn btn-sm">
+            View Leaderboard
+          </Link>
         }
       />
       <VouchaDashboard />

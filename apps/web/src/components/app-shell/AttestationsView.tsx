@@ -1,6 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { GlassModal } from "@/components/liquid-glass/GlassModal";
+import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
+import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 
 interface ActionMetadata {
@@ -8,12 +11,6 @@ interface ActionMetadata {
   icon: string;
   description: string;
   label: string;
-  links?: {
-    actions?: Array<{
-      label: string;
-      href: string;
-    }>;
-  };
 }
 
 interface AuditSnapshot {
@@ -29,6 +26,11 @@ interface AuditSnapshot {
   };
 }
 
+const PRESET_OPTIONS = SHOWCASE_PRESETS.map((p) => ({
+  value: p.walletAddress,
+  label: p.label,
+}));
+
 export function AttestationsView() {
   const [wallet, setWallet] = useState<string>(SHOWCASE_PRESETS[0].walletAddress);
   const [loading, setLoading] = useState<boolean>(false);
@@ -38,7 +40,8 @@ export function AttestationsView() {
   const [txBase64, setTxBase64] = useState<string | null>(null);
   const [txMessage, setTxMessage] = useState<string | null>(null);
   const [buildingTx, setBuildingTx] = useState<boolean>(false);
-  const [copied, setCopied] = useState<boolean>(false);
+  const [txModalOpen, setTxModalOpen] = useState<boolean>(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   async function inspectWallet(target: string) {
     const trimmed = target.trim();
@@ -54,7 +57,7 @@ export function AttestationsView() {
       ]);
       const auditJson = await auditRes.json();
       if (!auditRes.ok) {
-        setError(auditJson.error ?? "Failed to inspect attestation.");
+        setError(auditJson.error ?? "Failed to inspect proof.");
         setSnapshot(null);
         setBlinkMeta(null);
         return;
@@ -89,11 +92,12 @@ export function AttestationsView() {
       );
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? "Failed to build unsigned Memo transaction.");
+        setError(data.error ?? "Failed to build proof transaction.");
         return;
       }
       setTxBase64(data.transaction ?? null);
       setTxMessage(data.message ?? null);
+      setTxModalOpen(true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -101,18 +105,22 @@ export function AttestationsView() {
     }
   }
 
+  function copyValue(key: string, text: string) {
+    void navigator.clipboard?.writeText(text);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey(null), 1600);
+  }
+
   function handleCopyBlink() {
     if (!snapshot || typeof window === "undefined") return;
     const actionUrl = `${window.location.origin}/api/actions/voucha/${encodeURIComponent(snapshot.audit.wallet_address)}`;
     const blinkUrl = `https://dial.to/?action=solana-action:${encodeURIComponent(actionUrl)}`;
-    void navigator.clipboard?.writeText(blinkUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    copyValue("blink", blinkUrl);
   }
 
   return (
     <>
-      <section className="panel" style={{ marginBottom: "16px" }}>
+      <section className="panel" style={{ marginBottom: "16px", overflow: "visible" }}>
         <form
           className="search-row"
           onSubmit={(e) => {
@@ -121,158 +129,170 @@ export function AttestationsView() {
           }}
         >
           <input
-            className="input"
+            className="input mono-copy"
             value={wallet}
             onChange={(e) => setWallet(e.target.value)}
-            placeholder="Paste Solana wallet to derive Verdict PDA & Blink..."
+            placeholder="Paste a Solana wallet to generate an onchain proof card..."
             aria-label="Solana wallet address"
           />
+          <GlassSelect
+            ariaLabel="Pick showcase wallet"
+            value={wallet}
+            options={PRESET_OPTIONS}
+            placeholder="Examples"
+            onValueChange={(next) => {
+              setWallet(next);
+              void inspectWallet(next);
+            }}
+          />
           <button type="submit" className="btn btn-primary" disabled={loading}>
-            {loading ? "Inspecting..." : "Inspect PDA & Blink"}
+            {loading ? "Loading..." : "Load Proof"}
           </button>
         </form>
-
-        <div className="presets-row">
-          <span style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>Showcase wallets:</span>
-          {SHOWCASE_PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className={`preset-btn ${wallet === preset.walletAddress ? "preset-btn-active" : ""}`}
-              onClick={() => {
-                setWallet(preset.walletAddress);
-                void inspectWallet(preset.walletAddress);
-              }}
-            >
-              {preset.label}
-            </button>
-          ))}
-        </div>
       </section>
 
       {error && <div className="error-box">{error}</div>}
 
       {snapshot && (
-        <>
-          <section className="kpi-grid">
-            <div className="kpi-card">
-              <div className="kpi-label">PDA Account Layout</div>
-              <div className="kpi-value">117 B</div>
-              <div className="kpi-sub">Borsh VouchaVerdictAccount</div>
+        <div className="app-two-col">
+          {/* Shareable Blink Card Preview */}
+          <section className="panel">
+            <div className="panel-heading">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                Shareable Proof Card (Solana Blink)
+                <GlassTooltip
+                  label="What is a Solana Blink?"
+                  content="A link anyone can paste on X/Twitter or Telegram so traders can verify and anchor this wallet verdict in one click."
+                />
+              </span>
+              <span className="meta-kv">Actions v2.2.1</span>
             </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Actions Spec</div>
-              <div className="kpi-value">v2.2.1</div>
-              <div className="kpi-sub">/actions.json + CORS enabled</div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Audit Verdict</div>
-              <div className="kpi-value" style={{ fontSize: "16px", paddingTop: "4px" }}>
-                {snapshot.audit.verdict}
+
+            <div className="flag-card" style={{ padding: "18px", background: "var(--bg)", marginBottom: 0 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "12px" }}>
+                <span className="logo-tile">
+                  <img src="/voucha.svg" alt="Voucha" />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: "14.5px", fontWeight: 600, color: "var(--ink)" }}>
+                    {blinkMeta?.title ?? "Voucha Wallet Proof"}
+                  </div>
+                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                    Real Profit Share: {(snapshot.audit.organic_profit_ratio * 100).toFixed(1)}%
+                  </div>
+                </div>
               </div>
-              <div className="kpi-sub">
-                ORPR {(snapshot.audit.organic_profit_ratio * 100).toFixed(1)}%
+
+              <p style={{ fontSize: "13px", color: "var(--ink-body)", margin: "0 0 14px", lineHeight: 1.55 }}>
+                {blinkMeta?.description ??
+                  "Save this verified audit permanently on Solana so anyone can check it before copying."}
+              </p>
+
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={handleBuildMemoTx}
+                  disabled={buildingTx}
+                >
+                  {buildingTx ? "Building Tx..." : "Build Onchain Proof Tx"}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={handleCopyBlink}>
+                  {copiedKey === "blink" ? "Link Copied" : "Copy Blink Link"}
+                </button>
               </div>
-            </div>
-            <div className="kpi-card">
-              <div className="kpi-label">Memo Payload Size</div>
-              <div className="kpi-value">{snapshot.memoReceipt.length} B</div>
-              <div className="kpi-sub">Solana Memo Program v2</div>
             </div>
           </section>
 
-          <div className="app-two-col">
-            <section className="panel">
-              <div className="panel-heading">
-                <span>Deterministic Verdict PDA &amp; Memo Receipt</span>
-                <span className="meta-kv">Solana Mainnet</span>
-              </div>
+          {/* Copyable Onchain Identifiers */}
+          <section className="panel">
+            <div className="panel-heading">
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                Onchain Receipt Hashes
+                <GlassTooltip
+                  label="About Onchain Receipt Hashes"
+                  content="Deterministic 117-byte Solana PDA and SHA-256 Merkle root proving this exact audit payload hasn't been tampered with."
+                />
+              </span>
+              <span className="meta-kv">Solana Mainnet</span>
+            </div>
 
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                PDA Address (<code>[&quot;voucha_verdict&quot;, wallet]</code>)
-              </div>
-              <div className="code-block">{snapshot.verdictPda ?? "N/A"}</div>
-
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                SHA-256 Evidence Merkle Root
-              </div>
-              <div className="code-block">{snapshot.audit.evidence_merkle_root}</div>
-
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                Receipt Hash
-              </div>
-              <div className="code-block">{snapshot.receiptHash}</div>
-
-              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                Canonical Memo Payload (<code>MemoSq4gq...</code>)
-              </div>
-              <div className="code-block" style={{ marginBottom: 0 }}>
-                {snapshot.memoReceipt}
-              </div>
-            </section>
-
-            <section className="panel">
-              <div className="panel-heading">
-                <span>Live Solana Blink Card Preview</span>
-                <span className="meta-kv">dial.to compatible</span>
-              </div>
-
-              <div className="flag-card" style={{ padding: "18px", background: "var(--bg)" }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    marginBottom: "12px",
-                  }}
-                >
-                  <div className="logo-tile">
-                    <img src="/voucha.svg" alt="Voucha" />
-                  </div>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: "14px", fontWeight: 600, color: "var(--ink)" }}>
-                      {blinkMeta?.title ?? "Voucha Wallet Veracity Audit"}
-                    </div>
-                    <div className="mono" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
-                      /api/actions/voucha/{snapshot.audit.wallet_address.slice(0, 10)}...
-                    </div>
-                  </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "5px" }}>
+                  <span>Verdict PDA Address</span>
+                  {snapshot.verdictPda && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ padding: "2px 8px", height: "auto", fontSize: "11.5px" }}
+                      onClick={() => copyValue("pda", snapshot.verdictPda!)}
+                    >
+                      {copiedKey === "pda" ? "Copied" : "Copy"}
+                    </button>
+                  )}
                 </div>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {snapshot.verdictPda ?? "N/A"}
+                </div>
+              </div>
 
-                <p style={{ fontSize: "13px", color: "var(--ink-body)", margin: "0 0 14px", lineHeight: 1.55 }}>
-                  {blinkMeta?.description ??
-                    "Anchor this Dual-Gate veracity receipt onchain using the Solana Memo Program."}
-                </p>
-
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <div>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "5px" }}>
+                  <span>Evidence Merkle Root</span>
                   <button
                     type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={handleBuildMemoTx}
-                    disabled={buildingTx}
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: "2px 8px", height: "auto", fontSize: "11.5px" }}
+                    onClick={() => copyValue("merkle", snapshot.audit.evidence_merkle_root)}
                   >
-                    {buildingTx ? "Building Tx..." : blinkMeta?.label ?? "Anchor Verdict Onchain"}
+                    {copiedKey === "merkle" ? "Copied" : "Copy"}
                   </button>
-                  <button type="button" className="btn btn-sm" onClick={handleCopyBlink}>
-                    {copied ? "Copied Blink URL" : "Copy dial.to Link"}
-                  </button>
+                </div>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {snapshot.audit.evidence_merkle_root}
                 </div>
               </div>
 
-              {txBase64 && (
-                <div style={{ marginTop: "14px" }}>
-                  <div style={{ fontSize: "12.5px", color: "#4ade80", fontWeight: 500, marginBottom: "6px" }}>
-                    {txMessage ?? "Unsigned Solana Memo Transaction (Base64)"}
-                  </div>
-                  <div className="code-block" style={{ marginBottom: 0 }}>
-                    {txBase64}
-                  </div>
+              <div>
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "5px" }}>
+                  Memo Payload ({snapshot.memoReceipt.length} bytes)
                 </div>
-              )}
-            </section>
-          </div>
-        </>
+                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                  {snapshot.memoReceipt}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
       )}
+
+      <GlassModal
+        open={txModalOpen}
+        onClose={() => setTxModalOpen(false)}
+        title="Unsigned Solana Proof Transaction"
+        description={txMessage ?? "Ready to sign with Phantom, Backpack, or any Solana Actions client."}
+        footer={
+          <>
+            <button type="button" className="btn btn-sm" onClick={() => setTxModalOpen(false)}>
+              Close
+            </button>
+            {txBase64 && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => copyValue("tx", txBase64)}
+              >
+                {copiedKey === "tx" ? "Copied Base64" : "Copy Base64 Tx"}
+              </button>
+            )}
+          </>
+        }
+      >
+        <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+          {txBase64 ?? "No transaction payload."}
+        </div>
+      </GlassModal>
     </>
   );
 }

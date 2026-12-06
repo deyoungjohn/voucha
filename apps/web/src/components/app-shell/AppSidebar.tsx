@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
+import { GlassMenu } from "@/components/liquid-glass/GlassMenu";
 import { ShellIcon } from "./icons";
 import { FOOTER_APP_NAV, MAIN_APP_NAV, type AppNavItem } from "./nav";
 import { SIDEBAR_COOKIE } from "./sidebar-cookie";
@@ -66,76 +67,59 @@ function NetworkStatusCard({
   collapsed: boolean;
   onNavigate?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("mousedown", onPointerDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("mousedown", onPointerDown);
-    };
-  }, [open]);
-
   return (
-    <div ref={containerRef} className="shell-status-wrap">
-      {open && (
-        <div className="shell-popover-up" role="dialog" aria-label="Network and runtime info">
+    <GlassMenu
+      placement="up-left"
+      ariaLabel="Network and runtime info"
+      trigger={({ open, toggle }) => (
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={open}
+          title={collapsed ? "Solana Mainnet · 20 Launchpads" : undefined}
+          className={`shell-account-btn ${collapsed ? "shell-account-btn-collapsed" : ""}`}
+        >
+          <span className="status-dot" style={{ background: "var(--verified)", flexShrink: 0 }} />
+          {!collapsed && (
+            <>
+              <span className="shell-account-meta">
+                <span className="shell-account-title">Solana Mainnet</span>
+                <span className="shell-account-sub">20 Launchpads Live</span>
+              </span>
+              <ShellIcon name="chevronUp" size={15} />
+            </>
+          )}
+        </button>
+      )}
+    >
+      {({ close }) => (
+        <div>
           <div className="shell-popover-row">
             <span>Network</span>
-            <span className="mono" style={{ color: "#4ade80" }}>Solana Mainnet</span>
+            <span style={{ color: "#4ade80", fontWeight: 500 }}>Solana Mainnet</span>
           </div>
           <div className="shell-popover-row">
             <span>Launchpads</span>
-            <span className="mono">20 Indexed</span>
+            <span style={{ fontWeight: 500 }}>20 Indexed</span>
           </div>
           <div className="shell-popover-row">
-            <span>x402 Gate</span>
-            <span className="mono">$0.01 USDC</span>
+            <span>Data Source</span>
+            <span style={{ fontWeight: 500 }}>CoinGecko Solana</span>
           </div>
           <Link
             href="/app/developers"
             onClick={() => {
-              setOpen(false);
+              close();
               onNavigate?.();
             }}
             className="btn btn-sm"
-            style={{ width: "100%", marginTop: "8px" }}
+            style={{ width: "100%", marginTop: "10px" }}
           >
-            MCP &amp; API Reference
+            API &amp; Bot Docs
           </Link>
         </div>
       )}
-
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        title={collapsed ? "Solana Mainnet · 20 Launchpads" : undefined}
-        className={`shell-account-btn ${collapsed ? "shell-account-btn-collapsed" : ""}`}
-      >
-        <span className="status-dot" style={{ background: "var(--verified)", flexShrink: 0 }} />
-        {!collapsed && (
-          <>
-            <span className="shell-account-meta">
-              <span className="shell-account-title">Solana Mainnet</span>
-              <span className="shell-account-sub">CoinGecko · 20 DEXs</span>
-            </span>
-            <ShellIcon name="chevronUp" size={15} />
-          </>
-        )}
-      </button>
-    </div>
+    </GlassMenu>
   );
 }
 
@@ -175,10 +159,13 @@ function SidebarBody({
 
   return (
     <div className="shell-sidebar-body">
-      {/* Brand header — logo only (no wordmark) + collapse toggle */}
+      {/* Brand header — icon followed by Voucha wordmark */}
       <div className={`shell-brand-row ${collapsed ? "shell-brand-row-collapsed" : ""}`}>
-        <Link href="/" onClick={onNavigate} className="logo-tile" aria-label="Voucha Landing">
-          <img src="/voucha.svg" alt="Voucha" />
+        <Link href="/" onClick={onNavigate} className="shell-brand-link" aria-label="Voucha Home">
+          <span className="logo-tile">
+            <img src="/voucha.svg" alt="" />
+          </span>
+          {!collapsed && <span className="shell-brand-name">Voucha</span>}
         </Link>
         {onToggle && (
           <button
@@ -244,7 +231,7 @@ function SidebarBody({
         {matches.length === 0 ? (
           <p className="shell-empty-search">
             {looksLikeSolanaAddress(query)
-              ? "Press Enter to audit this Solana wallet."
+              ? "Press Enter to check this wallet."
               : "No page matches your search."}
           </p>
         ) : (
@@ -258,7 +245,7 @@ function SidebarBody({
         )}
       </div>
 
-      {/* Bottom Footer Nav & Network Card */}
+      {/* Bottom Footer Nav & Liquid Glass Network Menu */}
       <div className="shell-sidebar-bottom">
         <SidebarNavList items={FOOTER_APP_NAV} collapsed={collapsed} onNavigate={onNavigate} />
         <NetworkStatusCard collapsed={collapsed} onNavigate={onNavigate} />
@@ -313,8 +300,11 @@ export function MobileAppNav() {
   return (
     <div className="shell-mobile-bar-wrap">
       <div className="shell-mobile-bar">
-        <Link href="/" className="logo-tile" aria-label="Voucha Home">
-          <img src="/voucha.svg" alt="Voucha" />
+        <Link href="/" className="shell-brand-link" aria-label="Voucha Home">
+          <span className="logo-tile">
+            <img src="/voucha.svg" alt="" />
+          </span>
+          <span className="shell-brand-name">Voucha</span>
         </Link>
         <button
           type="button"
@@ -328,7 +318,12 @@ export function MobileAppNav() {
       </div>
 
       {open && (
-        <div className="shell-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Navigation menu">
+        <div
+          className="shell-drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <div className="shell-drawer-scrim" onClick={() => setOpen(false)} />
           <div className="shell-drawer-panel">
             <button
