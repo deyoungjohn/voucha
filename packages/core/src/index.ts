@@ -7,3 +7,5 @@ export * from "./solana-rpc.js";
 export * from "./merkle.js";
 export * from "./dual-gate.js";
 export * from "./auditor.js";
+export * from "./screenshot-claim.js";
+export * from "./identity.js";

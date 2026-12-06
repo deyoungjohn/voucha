@@ -1,6 +1,5 @@
 import Link from "next/link";
 import React from "react";
-import { ThemeToggle } from "./ThemeToggle";
 
 interface AppShellProps {
   activePath: "/app";
@@ -9,13 +8,13 @@ interface AppShellProps {
 
 /**
  * In-app shell for `/app` and future application routes.
- * Renders compact navigation with logo mark only (no wordmark), ThemeToggle, and NO site footer.
+ * Dark-mode only, logo mark only (no wordmark), and NO site footer.
  */
 export function AppShell({ activePath, children }: AppShellProps) {
   return (
-    <div style={{ minHeight: "100vh", background: "var(--screen)" }}>
+    <div style={{ minHeight: "100vh", background: "var(--bg)" }}>
       <header className="app-header">
-        <div className="container header-inner">
+        <div className="container-app header-inner">
           <div className="header-left">
             <Link href="/" className="logo-tile" aria-label="Back to landing page">
               <img src="/voucha.svg" alt="Voucha" />
@@ -36,7 +35,6 @@ export function AppShell({ activePath, children }: AppShellProps) {
             <Link href="/docs" className="nav-link">
               Docs
             </Link>
-            <ThemeToggle variant="circle" start="top-right" />
           </div>
         </div>
       </header>
