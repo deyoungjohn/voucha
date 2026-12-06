@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
@@ -141,9 +142,9 @@ export function AttestationsView() {
               void inspectWallet(next);
             }}
           />
-          <button type="submit" className="btn btn-primary" disabled={loading}>
+          <GlassButton variant="primary" type="submit" disabled={loading}>
             {loading ? "Loading..." : "Load Proof"}
-          </button>
+          </GlassButton>
         </form>
       </section>
 

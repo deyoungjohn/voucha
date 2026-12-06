@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
@@ -109,9 +110,9 @@ export function CopyGateView() {
               void evaluateGate(next, latency);
             }}
           />
-          <button type="submit" className="btn btn-primary" disabled={loading}>
+          <GlassButton variant="primary" type="submit" disabled={loading}>
             {loading ? "Testing..." : "Test Bot Gate"}
-          </button>
+          </GlassButton>
         </form>
 
         <div
