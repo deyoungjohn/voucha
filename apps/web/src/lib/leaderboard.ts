@@ -1,11 +1,8 @@
-import {
-  resolveSolanaIdentity,
-  type SolanaIdentity,
-  type VouchaAuditResult,
-} from "@voucha/core";
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { SolanaIdentity, VouchaAuditResult } from "@voucha/core";
 import { deriveVouchaVerdictPda } from "@voucha/solana";
-import { SHOWCASE_PRESETS } from "./presets";
-import { resolveWalletAudit } from "./showcase";
+import { REAL_LEADERBOARD_SEED } from "./leaderboard-seed";
 
 export interface LeaderboardEntry {
   walletAddress: string;
@@ -25,8 +22,20 @@ export interface LeaderboardEntry {
   auditedAtIso: string;
 }
 
+const KNOWN_SEED_NAMES = new Map<string, string>(
+  REAL_LEADERBOARD_SEED.map((e) => [e.walletAddress, e.displayName]),
+);
+
 const leaderboardMap = new Map<string, LeaderboardEntry>();
-let seeded = false;
+let loaded = false;
+let writeQueue: Promise<void> = Promise.resolve();
+
+function getStorePath(): string {
+  if (process.env.VOUCHA_LEADERBOARD_FILE?.trim()) {
+    return path.resolve(process.env.VOUCHA_LEADERBOARD_FILE.trim());
+  }
+  return path.resolve(process.cwd(), "data", "leaderboard.json");
+}
 
 function toEntry(
   audit: VouchaAuditResult,
@@ -55,10 +64,21 @@ function toEntry(
         )
       : 0;
 
+  const knownName = KNOWN_SEED_NAMES.get(audit.wallet_address);
+  const hasIdentity =
+    identity.attributionSource === "SNS .sol verified" ||
+    identity.attributionSource === "Publicly attributed";
+  const displayName = hasIdentity ? identity.displayName : knownName ?? identity.displayName;
+  const attributionSource = hasIdentity
+    ? identity.attributionSource
+    : knownName
+      ? "Publicly attributed"
+      : identity.attributionSource;
+
   return {
     walletAddress: audit.wallet_address,
-    displayName: identity.displayName,
-    attributionSource: identity.attributionSource,
+    displayName,
+    attributionSource,
     verdict: audit.verdict,
     copyTradeGate: audit.copy_trade_gate,
     headlineRealizedPnlUsd: audit.headline_realized_pnl_usd,
@@ -74,77 +94,54 @@ function toEntry(
   };
 }
 
-async function ensureSeeded(): Promise<void> {
-  if (seeded) return;
-  seeded = true;
+async function persistToDisk(): Promise<void> {
+  const storePath = getStorePath();
+  const payload = JSON.stringify(
+    {
+      updatedAtIso: new Date().toISOString(),
+      entries: Array.from(leaderboardMap.values()),
+    },
+    null,
+    2,
+  );
 
-  for (const preset of SHOWCASE_PRESETS) {
-    const { audit } = await resolveWalletAudit(preset.walletAddress, 5);
-    const identity = await resolveSolanaIdentity(preset.walletAddress, {
-      skipRemoteLookup: true,
+  writeQueue = writeQueue
+    .then(async () => {
+      await fs.mkdir(path.dirname(storePath), { recursive: true });
+      const tmpPath = `${storePath}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(tmpPath, payload, "utf8");
+      await fs.rename(tmpPath, storePath);
+    })
+    .catch(() => {
+      // Non-fatal in read-only environments
     });
-    leaderboardMap.set(audit.wallet_address, toEntry(audit, identity));
+
+  await writeQueue;
+}
+
+async function ensureLoaded(): Promise<void> {
+  if (loaded) return;
+  loaded = true;
+
+  // 1. Seed with real live-audited Solana mainnet snapshots
+  for (const item of REAL_LEADERBOARD_SEED) {
+    leaderboardMap.set(item.walletAddress, item);
   }
 
-  // Additional curated showcase entries so both tabs are rich & filterable across launchpads
-  const extras: LeaderboardEntry[] = [
-    {
-      walletAddress: "BagsPro444444444444444444444444444444444444",
-      displayName: "bagsalpha.sol",
-      attributionSource: "Publicly attributed",
-      verdict: "VERIFIED_COPYABLE",
-      copyTradeGate: "ALLOW",
-      headlineRealizedPnlUsd: 68420,
-      organicRealizedPnlUsd: 66910,
-      organicProfitRatio: 0.9779,
-      collapsePct: 2.2,
-      medianCopyWindowSec: 64.0,
-      launchpads: ["bags-fm", "pumpswap"],
-      primaryFlag: null,
-      evidenceMerkleRoot: "0x7a9b4c2d1e8f0a3b5c7d9e1f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2d4e6f8a12",
-      verdictPda: "VchPDA4444444444444444444444444444444444444",
-      auditedAtIso: "2026-12-06T10:00:00Z",
-    },
-    {
-      walletAddress: "BonkSwg555555555555555555555555555555555555",
-      displayName: "bonkswinger.sol",
-      attributionSource: "Publicly attributed",
-      verdict: "VERIFIED_COPYABLE",
-      copyTradeGate: "ALLOW",
-      headlineRealizedPnlUsd: 29150,
-      organicRealizedPnlUsd: 27840,
-      organicProfitRatio: 0.9551,
-      collapsePct: 4.5,
-      medianCopyWindowSec: 112.5,
-      launchpads: ["letsbonk-fun", "raydium-launchlab"],
-      primaryFlag: null,
-      evidenceMerkleRoot: "0x3c5d7e9f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2d4e6f8a0b2c34",
-      verdictPda: "VchPDA5555555555555555555555555555555555555",
-      auditedAtIso: "2026-12-06T11:15:00Z",
-    },
-    {
-      walletAddress: "WashLp6666666666666666666666666666666666666",
-      displayName: "pumpwash.sol",
-      attributionSource: "Publicly attributed",
-      verdict: "STAGED_PNL_REFUSE",
-      copyTradeGate: "BLOCK",
-      headlineRealizedPnlUsd: 485200,
-      organicRealizedPnlUsd: 11840,
-      organicProfitRatio: 0.0244,
-      collapsePct: 97.6,
-      medianCopyWindowSec: 6.8,
-      launchpads: ["pump-fun", "boop-fun"],
-      primaryFlag: "WASH_LOOP_DETECTED",
-      evidenceMerkleRoot: "0x9d1e3f5a7b9c0d2e4f6a8b0c2d4e6f8a0b2c4d6e8f0a2b4c6d8e0f2a4b6c8d56",
-      verdictPda: "VchPDA6666666666666666666666666666666666666",
-      auditedAtIso: "2026-12-06T09:40:00Z",
-    },
-  ];
-
-  for (const item of extras) {
-    if (!leaderboardMap.has(item.walletAddress)) {
-      leaderboardMap.set(item.walletAddress, item);
+  // 2. Overlay any persisted entries from disk (preserving newer live audits across restarts)
+  const storePath = getStorePath();
+  try {
+    const raw = await fs.readFile(storePath, "utf8");
+    const parsed = JSON.parse(raw) as { entries?: LeaderboardEntry[] };
+    if (Array.isArray(parsed.entries)) {
+      for (const entry of parsed.entries) {
+        if (entry?.walletAddress && typeof entry.headlineRealizedPnlUsd === "number") {
+          leaderboardMap.set(entry.walletAddress, entry);
+        }
+      }
     }
+  } catch {
+    // First boot before data/leaderboard.json exists — seed snapshot will persist on first write
   }
 }
 
@@ -152,8 +149,9 @@ export async function recordLeaderboardAudit(
   audit: VouchaAuditResult,
   identity: SolanaIdentity,
 ): Promise<void> {
-  await ensureSeeded();
+  await ensureLoaded();
   leaderboardMap.set(audit.wallet_address, toEntry(audit, identity));
+  await persistToDisk();
 }
 
 export async function getTwoSidedLeaderboard(options: {
@@ -163,7 +161,7 @@ export async function getTwoSidedLeaderboard(options: {
   debunked: LeaderboardEntry[];
   totalAudited: number;
 }> {
-  await ensureSeeded();
+  await ensureLoaded();
   const lp = options.launchpad?.trim().toLowerCase();
   const all = Array.from(leaderboardMap.values()).filter((entry) => {
     if (!lp || lp === "all") return true;
