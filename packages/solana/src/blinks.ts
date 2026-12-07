@@ -102,9 +102,15 @@ export function buildVouchaBlinkGetResponse(params: {
   const description = [
     `Headline PnL: ${fmtUsd(audit.headline_realized_pnl_usd)} -> Voucha Organic PnL: ${fmtUsd(audit.organic_realized_pnl_usd)} (${orprPct} ORPR).`,
     `Median Copy Window: ${cwLabel} (min ${audit.required_min_copy_window_sec}s).`,
-    audit.flags.length > 0
-      ? `Flags: ${audit.flags.map((f) => f.code).join(", ")}.`
-      : "Zero transfer-seeded, dev-handoff, or wash-loop flags detected.",
+    audit.verdict === "VERIFIED_COPYABLE"
+      ? "0 blocking flags (verified copyable)."
+      : audit.flags.length > 0
+        ? `Flags: ${Array.from(
+            audit.flags.reduce((m, f) => m.set(f.code, (m.get(f.code) ?? 0) + 1), new Map<string, number>()).entries(),
+          )
+            .map(([code, count]) => (count > 1 ? `${code} (x${count})` : code))
+            .join(", ")}.`
+        : "Zero transfer-seeded, dev-handoff, or wash-loop flags detected.",
     `Evidence Merkle Root: ${audit.evidence_merkle_root.slice(0, 18)}...`,
   ].join(" ");
 
