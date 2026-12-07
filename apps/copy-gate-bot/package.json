@@ -8,6 +8,7 @@
   "description": "Reference autonomous Solana copy-trade filter bot consuming Voucha over MCP and x402.",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.20.0",
+    "@solana/web3.js": "^1.95.8",
     "@voucha/core": "*",
     "@voucha/mcp": "*",
     "@voucha/solana": "*"
@@ -18,6 +19,9 @@
     "test": "vitest run",
     "demo": "node dist/demo.js",
     "demo:live": "node dist/demo-live.js",
+    "demo:x402-mainnet": "node dist/demo-x402-mainnet.js",
+    "wallet:create": "node scripts/create-agent-wallet.mjs",
+    "wallet:balance": "node scripts/create-agent-wallet.mjs --balance",
     "clean": "rm -rf dist"
   }
 }

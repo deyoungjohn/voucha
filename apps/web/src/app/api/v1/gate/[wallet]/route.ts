@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { resolveSolanaIdentity } from "@voucha/core";
 import {
+  createSolanaOnchainX402Verifier,
   deriveVouchaVerdictPda,
   verifyX402Payment,
   type SolanaX402Network,
@@ -19,17 +20,45 @@ export async function GET(
     return NextResponse.json({ error: "Invalid Solana wallet address." }, { status: 400 });
   }
 
+  const x402Param = request.nextUrl.searchParams.get("x402");
+  const isMainnetMode =
+    x402Param === "mainnet" || process.env.X402_NETWORK === "solana-mainnet";
+  const x402Enabled =
+    process.env.X402_ENABLED === "true" ||
+    x402Param === "1" ||
+    x402Param === "mainnet";
+  const payToAddress =
+    process.env.X402_PAY_TO_ADDRESS ?? "VouchaTreasury111111111111111111111111111111";
+
+  if (x402Enabled && isMainnetMode && payToAddress.startsWith("VouchaTreasury111")) {
+    return NextResponse.json(
+      {
+        error:
+          "Mainnet x402 requires a real Solana treasury address in X402_PAY_TO_ADDRESS (.env).",
+      },
+      { status: 503 },
+    );
+  }
+
+  const network: SolanaX402Network = isMainnetMode ? "solana-mainnet" : "solana-devnet";
+  const onchainVerifier =
+    x402Enabled && isMainnetMode
+      ? createSolanaOnchainX402Verifier(
+          process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
+        )
+      : undefined;
+
   const paymentCheck = await verifyX402Payment({
     paymentHeader: request.headers.get("x-payment"),
     config: {
-      enabled: process.env.X402_ENABLED === "true" || request.nextUrl.searchParams.get("x402") === "1",
-      payToAddress:
-        process.env.X402_PAY_TO_ADDRESS ?? "VouchaTreasury111111111111111111111111111111",
+      enabled: x402Enabled,
+      payToAddress,
       priceUsdc: Number(process.env.X402_PRICE_USDC ?? "0.01") || 0.01,
-      network: (process.env.X402_NETWORK ?? "solana-devnet") as SolanaX402Network,
+      network,
     },
     resourceUrl: request.url,
     consumedSignatures: consumedGateSignatures,
+    onchainVerifier,
   });
 
   if (!paymentCheck.allowed) {
