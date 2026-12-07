@@ -14,62 +14,198 @@ interface ScreenshotAuditRequest {
   claimOverride?: Partial<ExtractedScreenshotClaim>;
 }
 
-async function extractClaimWithGeminiVision(
-  imageBase64: string,
-  mimeType: string,
-  apiKey: string,
-): Promise<ExtractedScreenshotClaim | null> {
-  const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
-  const prompt = [
-    "Extract the trading PnL card fields from this Solana trading screenshot as strict JSON only (no markdown).",
-    "Return an object with keys:",
-    "platform_detected ('Axiom'|'Photon'|'BullX'|'Trojan'|'GMGN'|'fomo.family'|'Unknown'),",
-    "token_symbol (string like '$BAIT'), token_mint_if_visible (string or null),",
-    "claimed_pnl_usd (number), claimed_roi_pct (number or null),",
-    "claimed_bought_usd (number or null), claimed_sold_usd (number or null),",
-    "wallet_or_handle_if_visible (string or null), extraction_confidence (0..1 number).",
-  ].join(" ");
+const EXTRACTION_PROMPT = [
+  "Extract the trading PnL card fields from this Solana trading screenshot as strict JSON only (no markdown fences, no commentary).",
+  "Return a single JSON object with keys:",
+  "platform_detected ('Axiom'|'Photon'|'BullX'|'Trojan'|'GMGN'|'fomo.family'|'Unknown'),",
+  "token_symbol (string like '$BONK'), token_mint_if_visible (string or null),",
+  "claimed_pnl_usd (number), claimed_roi_pct (number or null),",
+  "claimed_bought_usd (number or null), claimed_sold_usd (number or null),",
+  "wallet_or_handle_if_visible (string or null), extraction_confidence (0..1 number).",
+].join(" ");
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            { text: prompt },
-            { inline_data: { mime_type: mimeType, data: cleanBase64 } },
-          ],
-        },
-      ],
-      generationConfig: { responseMimeType: "application/json" },
-    }),
-  });
+const DEFAULT_GOOGLE_MODELS = [
+  "gemma-4-31b-it",
+  "gemma-4-26b-a4b-it",
+  "gemini-2.5-flash-lite",
+];
 
-  if (!resp.ok) return null;
-  const data = (await resp.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) return null;
+const DEFAULT_OPENROUTER_MODELS = [
+  "google/gemma-4-31b-it:free",
+  "qwen/qwen2.5-vl-72b-instruct:free",
+  "google/gemma-4-26b-a4b-it:free",
+];
+
+function parseJsonClaim(rawText: string): ExtractedScreenshotClaim | null {
+  const stripped = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  const firstBrace = stripped.indexOf("{");
+  const lastBrace = stripped.lastIndexOf("}");
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    return null;
+  }
 
   try {
-    const parsed = JSON.parse(rawText) as Partial<ExtractedScreenshotClaim>;
+    const parsed = JSON.parse(
+      stripped.slice(firstBrace, lastBrace + 1),
+    ) as Partial<ExtractedScreenshotClaim>;
     return {
       platform_detected: parsed.platform_detected ?? "Unknown",
       token_symbol: parsed.token_symbol ?? "$UNKNOWN",
       token_mint_if_visible: parsed.token_mint_if_visible ?? null,
       claimed_pnl_usd: Number(parsed.claimed_pnl_usd ?? 0),
-      claimed_roi_pct: parsed.claimed_roi_pct ?? null,
-      claimed_bought_usd: parsed.claimed_bought_usd ?? null,
-      claimed_sold_usd: parsed.claimed_sold_usd ?? null,
+      claimed_roi_pct:
+        parsed.claimed_roi_pct !== undefined && parsed.claimed_roi_pct !== null
+          ? Number(parsed.claimed_roi_pct)
+          : null,
+      claimed_bought_usd:
+        parsed.claimed_bought_usd !== undefined && parsed.claimed_bought_usd !== null
+          ? Number(parsed.claimed_bought_usd)
+          : null,
+      claimed_sold_usd:
+        parsed.claimed_sold_usd !== undefined && parsed.claimed_sold_usd !== null
+          ? Number(parsed.claimed_sold_usd)
+          : null,
       wallet_or_handle_if_visible: parsed.wallet_or_handle_if_visible ?? null,
       extraction_confidence: Number(parsed.extraction_confidence ?? 0.85),
     };
   } catch {
     return null;
   }
+}
+
+async function extractWithGoogleModel(
+  model: string,
+  cleanBase64: string,
+  mimeType: string,
+  apiKey: string,
+): Promise<ExtractedScreenshotClaim | null> {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const isGemma = model.toLowerCase().startsWith("gemma");
+
+  const payload: Record<string, unknown> = {
+    contents: [
+      {
+        parts: [
+          { inline_data: { mime_type: mimeType, data: cleanBase64 } },
+          { text: EXTRACTION_PROMPT },
+        ],
+      },
+    ],
+  };
+
+  if (!isGemma) {
+    payload.generationConfig = { responseMimeType: "application/json" };
+  }
+
+  try {
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const rawText = data.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text ?? "")
+      .join("\n");
+    if (!rawText) return null;
+    return parseJsonClaim(rawText);
+  } catch {
+    return null;
+  }
+}
+
+async function extractWithOpenRouterModel(
+  model: string,
+  dataUrl: string,
+  apiKey: string,
+): Promise<ExtractedScreenshotClaim | null> {
+  try {
+    const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+        "HTTP-Referer": "https://voucha.incepture.dev",
+        "X-Title": "Voucha",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.1,
+        messages: [
+          {
+            role: "user",
+            content: [
+              { type: "image_url", image_url: { url: dataUrl } },
+              { type: "text", text: EXTRACTION_PROMPT },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const rawText = data.choices?.[0]?.message?.content;
+    if (!rawText) return null;
+    return parseJsonClaim(rawText);
+  } catch {
+    return null;
+  }
+}
+
+async function extractClaimWithFallbackChain(
+  imageBase64: string,
+  mimeType: string,
+): Promise<{ claim: ExtractedScreenshotClaim; provider: string } | null> {
+  const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
+  const dataUrl = imageBase64.startsWith("data:")
+    ? imageBase64
+    : `data:${mimeType};base64,${cleanBase64}`;
+
+  // 1. Google AI Studio primary chain (default: Gemma 4 31B -> Gemma 4 26B -> Gemini 2.5 Flash Lite)
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (geminiKey) {
+    const googleModels = (process.env.GEMINI_VISION_MODELS?.trim() || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const chain = googleModels.length > 0 ? googleModels : DEFAULT_GOOGLE_MODELS;
+
+    for (const model of chain) {
+      const claim = await extractWithGoogleModel(model, cleanBase64, mimeType, geminiKey);
+      if (claim) {
+        return { claim, provider: `google:${model}` };
+      }
+    }
+  }
+
+  // 2. OpenRouter free vision fallback chain
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (openRouterKey) {
+    const orModels = (process.env.OPENROUTER_VISION_MODELS?.trim() || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const chain = orModels.length > 0 ? orModels : DEFAULT_OPENROUTER_MODELS;
+
+    for (const model of chain) {
+      const claim = await extractWithOpenRouterModel(model, dataUrl, openRouterKey);
+      if (claim) {
+        return { claim, provider: `openrouter:${model}` };
+      }
+    }
+  }
+
+  return null;
 }
 
 export async function POST(request: NextRequest) {
@@ -82,30 +218,31 @@ export async function POST(request: NextRequest) {
 
   let extractedClaim: ExtractedScreenshotClaim | null = null;
   let extractionMode: "vision_llm" | "manual_or_fallback" = "manual_or_fallback";
+  let extractionModel: string | null = null;
 
-  const geminiKey = process.env.GEMINI_API_KEY;
-  if (body.imageBase64 && geminiKey && !body.claimOverride) {
-    extractedClaim = await extractClaimWithGeminiVision(
+  if (body.imageBase64 && !body.claimOverride) {
+    const res = await extractClaimWithFallbackChain(
       body.imageBase64,
       body.mimeType ?? "image/webp",
-      geminiKey,
     );
-    if (extractedClaim) {
+    if (res) {
+      extractedClaim = res.claim;
       extractionMode = "vision_llm";
+      extractionModel = res.provider;
     }
   }
 
   if (!extractedClaim) {
     extractedClaim = {
-      platform_detected: body.claimOverride?.platform_detected ?? "Axiom",
-      token_symbol: body.claimOverride?.token_symbol ?? "$BAIT",
+      platform_detected: body.claimOverride?.platform_detected ?? "Unknown",
+      token_symbol: body.claimOverride?.token_symbol ?? "",
       token_mint_if_visible: body.claimOverride?.token_mint_if_visible ?? null,
-      claimed_pnl_usd: Number(body.claimOverride?.claimed_pnl_usd ?? 1116129.85),
-      claimed_roi_pct: body.claimOverride?.claimed_roi_pct ?? 840.5,
-      claimed_bought_usd: body.claimOverride?.claimed_bought_usd ?? 0,
-      claimed_sold_usd: body.claimOverride?.claimed_sold_usd ?? 1116129.85,
+      claimed_pnl_usd: Number(body.claimOverride?.claimed_pnl_usd ?? 0),
+      claimed_roi_pct: body.claimOverride?.claimed_roi_pct ?? null,
+      claimed_bought_usd: body.claimOverride?.claimed_bought_usd ?? null,
+      claimed_sold_usd: body.claimOverride?.claimed_sold_usd ?? null,
       wallet_or_handle_if_visible: body.claimOverride?.wallet_or_handle_if_visible ?? null,
-      extraction_confidence: body.claimOverride?.extraction_confidence ?? 0.94,
+      extraction_confidence: body.claimOverride?.extraction_confidence ?? 0.5,
     };
   }
 
@@ -114,6 +251,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         extractionMode,
+        extractionModel,
         extractedClaim,
         reconciliation: null,
         audit: null,
@@ -133,6 +271,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         extractionMode,
+        extractionModel,
         auditMode: mode,
         extractedClaim,
         reconciliation,
