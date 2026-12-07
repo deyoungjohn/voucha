@@ -39,7 +39,7 @@ const DEFAULT_OPENROUTER_MODELS = [
   "google/gemma-4-31b-it:free",
 ];
 
-const PER_MODEL_TIMEOUT_MS = 12_000;
+const PER_MODEL_TIMEOUT_MS = 9_000;
 
 function parseJsonClaim(rawText: string): ExtractedScreenshotClaim | null {
   const stripped = rawText
@@ -175,6 +175,27 @@ async function extractWithOpenRouterModel(
   }
 }
 
+async function raceProviders(
+  tasks: Array<{ label: string; run: () => Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> }>,
+  attempts: string[],
+): Promise<{ claim: ExtractedScreenshotClaim; provider: string } | null> {
+  if (tasks.length === 0) return null;
+  try {
+    return await Promise.any(
+      tasks.map(async (t) => {
+        const res = await t.run();
+        if (res.claim) {
+          return { claim: res.claim, provider: t.label };
+        }
+        attempts.push(`${t.label}(${res.error ?? "fail"})`);
+        throw new Error(res.error ?? "fail");
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+
 async function extractClaimWithFallbackChain(
   imageBase64: string,
   mimeType: string,
@@ -186,38 +207,47 @@ async function extractClaimWithFallbackChain(
   const attempts: string[] = [];
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    const googleModels = (process.env.GEMINI_VISION_MODELS?.trim() || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const chain = googleModels.length > 0 ? googleModels : DEFAULT_GOOGLE_MODELS;
-
-    for (const model of chain) {
-      const res = await extractWithGoogleModel(model, cleanBase64, mimeType, geminiKey);
-      if (res.claim) {
-        return { claim: res.claim, provider: `google:${model}`, attempts };
-      }
-      attempts.push(`google:${model}(${res.error ?? "fail"})`);
-    }
-  }
-
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (openRouterKey) {
-    const orModels = (process.env.OPENROUTER_VISION_MODELS?.trim() || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const chain = orModels.length > 0 ? orModels : DEFAULT_OPENROUTER_MODELS;
 
-    for (const model of chain) {
-      const res = await extractWithOpenRouterModel(model, dataUrl, openRouterKey);
-      if (res.claim) {
-        return { claim: res.claim, provider: `openrouter:${model}`, attempts };
-      }
-      attempts.push(`openrouter:${model}(${res.error ?? "fail"})`);
+  const googleChain = (process.env.GEMINI_VISION_MODELS?.trim() || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const gModels = googleChain.length > 0 ? googleChain : DEFAULT_GOOGLE_MODELS;
+
+  const orChain = (process.env.OPENROUTER_VISION_MODELS?.trim() || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const oModels = orChain.length > 0 ? orChain : DEFAULT_OPENROUTER_MODELS;
+
+  // Wave 1: Race primary OpenRouter (NVIDIA Nemotron VL) + primary Google (Gemma 4 26B) in parallel!
+  const wave1: Array<{ label: string; run: () => Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> }> = [];
+  if (openRouterKey && oModels[0]) {
+    const m = oModels[0];
+    wave1.push({ label: `openrouter:${m}`, run: () => extractWithOpenRouterModel(m, dataUrl, openRouterKey) });
+  }
+  if (geminiKey && gModels[0]) {
+    const m = gModels[0];
+    wave1.push({ label: `google:${m}`, run: () => extractWithGoogleModel(m, cleanBase64, mimeType, geminiKey) });
+  }
+  const hit1 = await raceProviders(wave1, attempts);
+  if (hit1) return { claim: hit1.claim, provider: hit1.provider, attempts };
+
+  // Wave 2: Race backup OpenRouter (Nemotron Nano Omni) + backup Google (Gemma 4 31B / Gemini 3 Flash)
+  const wave2: Array<{ label: string; run: () => Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> }> = [];
+  if (openRouterKey) {
+    for (const m of oModels.slice(1, 3)) {
+      wave2.push({ label: `openrouter:${m}`, run: () => extractWithOpenRouterModel(m, dataUrl, openRouterKey) });
     }
   }
+  if (geminiKey) {
+    for (const m of gModels.slice(1, 3)) {
+      wave2.push({ label: `google:${m}`, run: () => extractWithGoogleModel(m, cleanBase64, mimeType, geminiKey) });
+    }
+  }
+  const hit2 = await raceProviders(wave2, attempts);
+  if (hit2) return { claim: hit2.claim, provider: hit2.provider, attempts };
 
   return { claim: null, provider: null, attempts };
 }
