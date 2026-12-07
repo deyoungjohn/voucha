@@ -394,7 +394,12 @@ export function evaluateDualGate(
   const organicProfitRatio = round(orprRaw, 4);
 
   // 5. Deterministic Verdict Tier Classification (Blueprint Section 6.5)
-  const confirmedWashLoop = washResult.washPairCount > 0 || anomalousVolumeRatio >= 0.25;
+  const washVolumeRatio =
+    totalTradeVolumeUsd > 0 ? Math.min(1, washResult.washVolumeUsd / totalTradeVolumeUsd) : 0;
+  const confirmedWashLoop =
+    washVolumeRatio >= 0.1 ||
+    (washResult.washPairCount >= 2 && washVolumeRatio >= 0.03) ||
+    anomalousVolumeRatio >= 0.25;
   let verdict: VouchaVerdictTier;
 
   if (organicProfitRatio < 0.4 || hasDevHandoff || confirmedWashLoop) {

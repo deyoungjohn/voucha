@@ -149,6 +149,59 @@ function humanFlag(flag: VouchaFlag): {
   }
 }
 
+interface GroupedFlagItem {
+  key: string;
+  severity: "danger" | "warn";
+  title: string;
+  summary: string;
+  technical: string;
+}
+
+function groupHumanFlags(flags: VouchaFlag[]): GroupedFlagItem[] {
+  const seeded = flags.filter((f): f is Extract<VouchaFlag, { code: "TRANSFER_SEEDED_SUPPLY" }> => f.code === "TRANSFER_SEEDED_SUPPLY");
+  const devHandoffs = flags.filter((f): f is Extract<VouchaFlag, { code: "DEV_HANDOFF" }> => f.code === "DEV_HANDOFF");
+  const others = flags.filter((f) => f.code !== "TRANSFER_SEEDED_SUPPLY" && f.code !== "DEV_HANDOFF");
+
+  const out: GroupedFlagItem[] = [];
+
+  if (devHandoffs.length === 1) {
+    out.push({ key: "dev-0", ...humanFlag(devHandoffs[0]) });
+  } else if (devHandoffs.length > 1) {
+    const syms = devHandoffs.slice(0, 4).map((f) => f.token_symbol).join(", ");
+    out.push({
+      key: "dev-grouped",
+      severity: "danger",
+      title: `Received free tokens from creators on ${devHandoffs.length} tokens`,
+      summary: `Direct developer transfers detected before DEX sells (including ${syms}${devHandoffs.length > 4 ? ", ..." : ""}).`,
+      technical: `DEV_HANDOFF × ${devHandoffs.length}`,
+    });
+  }
+
+  if (seeded.length === 1) {
+    out.push({ key: "seeded-0", ...humanFlag(seeded[0]) });
+  } else if (seeded.length > 1) {
+    const totalDeducted = seeded.reduce((acc, f) => acc + f.unfunded_pnl_usd, 0);
+    const topSyms = [...seeded]
+      .sort((a, b) => b.unfunded_pnl_usd - a.unfunded_pnl_usd)
+      .slice(0, 4)
+      .map((f) => f.token_symbol)
+      .join(", ");
+    out.push({
+      key: "seeded-grouped",
+      severity: "danger",
+      title: `Sold ${seeded.length} tokens received via transfer instead of DEX buys`,
+      summary: `${fmtUsd(totalDeducted)} removed from real profit across ${seeded.length} transferred tokens (top: ${topSyms}).`,
+      technical: `TRANSFER_SEEDED_SUPPLY × ${seeded.length} · deducted ${fmtUsd(totalDeducted)}`,
+    });
+  }
+
+  for (let i = 0; i < others.length; i++) {
+    out.push({ key: `${others[i].code}-${i}`, ...humanFlag(others[i]) });
+  }
+
+  return out;
+}
+
 async function compressImageToWebpBase64(file: File): Promise<string> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -194,6 +247,7 @@ export function VouchaDashboard() {
   const [anchor, setAnchor] = useState<AnchorState>({ status: "idle" });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [proofModalOpen, setProofModalOpen] = useState<boolean>(false);
+  const [showAllTokens, setShowAllTokens] = useState<boolean>(false);
 
   // Screenshot-to-Audit state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -208,6 +262,7 @@ export function VouchaDashboard() {
     setLoading(true);
     setError(null);
     setAnchor({ status: "idle" });
+    setShowAllTokens(false);
     try {
       const res = await fetch(
         `/api/audit/${encodeURIComponent(trimmed)}?latency=${encodeURIComponent(String(latency))}`,
@@ -349,7 +404,7 @@ export function VouchaDashboard() {
   return (
     <div>
       {/* Clean Search + Screenshot Bar */}
-      <section className="panel" style={{ marginBottom: "16px" }}>
+      <section className="panel" style={{ marginBottom: "16px", overflow: "visible" }}>
         <form
           className="search-row"
           onSubmit={(e) => {
@@ -396,21 +451,21 @@ export function VouchaDashboard() {
             marginTop: "12px",
           }}
         >
-          <div className="presets-row" style={{ marginTop: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             <span style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>Try an example:</span>
-            {SHOWCASE_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                className={`preset-btn ${walletInput === preset.walletAddress ? "preset-btn-active" : ""}`}
-                onClick={() => {
-                  setWalletInput(preset.walletAddress);
-                  void runAudit(preset.walletAddress, strictSniperFilter ? copyLatencySec : 1);
-                }}
-              >
-                {preset.label}
-              </button>
-            ))}
+            <GlassSelect
+              ariaLabel="Pick a real Solana trader wallet example"
+              placeholder="Select a real Solana wallet..."
+              value={walletInput}
+              options={SHOWCASE_PRESETS.map((p) => ({
+                value: p.walletAddress,
+                label: p.label,
+              }))}
+              onValueChange={(addr) => {
+                setWalletInput(addr);
+                void runAudit(addr, strictSniperFilter ? copyLatencySec : 1);
+              }}
+            />
           </div>
 
           <GlassMenu
@@ -721,10 +776,9 @@ export function VouchaDashboard() {
                 </div>
               </div>
             ) : (
-              audit.flags.map((flag, idx) => {
-                const detail = humanFlag(flag);
+              groupHumanFlags(audit.flags).map((detail) => {
                 return (
-                  <div key={`${flag.code}-${idx}`} className="flag-card">
+                  <div key={detail.key} className="flag-card">
                     <div className="flag-header">
                       <span
                         className={`flag-title ${detail.severity === "warn" ? "flag-title-warn" : ""}`}
@@ -776,7 +830,7 @@ export function VouchaDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {audit.token_breakdowns.map((tok) => (
+                  {(showAllTokens ? audit.token_breakdowns : audit.token_breakdowns.slice(0, 10)).map((tok) => (
                     <tr key={tok.token_mint}>
                       <td>
                         <div style={{ fontWeight: 500 }}>{tok.symbol}</div>
@@ -805,6 +859,19 @@ export function VouchaDashboard() {
                 </tbody>
               </table>
             </div>
+            {audit.token_breakdowns.length > 10 && (
+              <div style={{ padding: "12px 20px", borderTop: "1px solid var(--border)", textAlign: "center" }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowAllTokens((v) => !v)}
+                >
+                  {showAllTokens
+                    ? "Show top 10 tokens"
+                    : `Show all ${audit.token_breakdowns.length} tokens`}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Liquid Glass Technical Proof Modal (for Judges & Power Users) */}
