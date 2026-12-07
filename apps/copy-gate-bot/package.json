@@ -17,6 +17,7 @@
     "build": "tsc",
     "test": "vitest run",
     "demo": "node dist/demo.js",
+    "demo:live": "node dist/demo-live.js",
     "clean": "rm -rf dist"
   }
 }

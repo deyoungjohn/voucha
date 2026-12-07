@@ -22,7 +22,7 @@ export async function GET(
   const paymentCheck = await verifyX402Payment({
     paymentHeader: request.headers.get("x-payment"),
     config: {
-      enabled: process.env.X402_ENABLED === "true",
+      enabled: process.env.X402_ENABLED === "true" || request.nextUrl.searchParams.get("x402") === "1",
       payToAddress:
         process.env.X402_PAY_TO_ADDRESS ?? "VouchaTreasury111111111111111111111111111111",
       priceUsdc: Number(process.env.X402_PRICE_USDC ?? "0.01") || 0.01,
@@ -67,7 +67,7 @@ export async function GET(
         organic_realized_pnl_usd: audit.organic_realized_pnl_usd,
         median_copy_window_sec: audit.median_copy_window_sec,
         required_min_copy_window_sec: audit.required_min_copy_window_sec,
-        flags: audit.flags.map((f) => f.code),
+        flags: Array.from(new Set(audit.flags.map((f) => f.code))),
         verdict_pda: verdictPda,
         evidence_merkle_root: audit.evidence_merkle_root,
         payment_mode: paymentCheck.mode,
