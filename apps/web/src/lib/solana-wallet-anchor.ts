@@ -1,0 +1,175 @@
+import { Connection, Transaction } from "@solana/web3.js";
+
+export type AnchorStage = "connecting" | "building" | "signing" | "confirming";
+
+export interface AnchorTxResult {
+  signature: string;
+  signerAccount: string;
+  solscanUrl: string;
+  explorerUrl: string;
+  unsignedTxBase64: string;
+  confirmed: boolean;
+}
+
+interface SolanaWalletProvider {
+  isPhantom?: boolean;
+  isBackpack?: boolean;
+  isSolflare?: boolean;
+  publicKey?: { toString: () => string } | null;
+  connect?: () => Promise<{ publicKey?: { toString: () => string } } | void>;
+  signTransaction?: (tx: Transaction) => Promise<Transaction>;
+  signAndSendTransaction?: (
+    tx: Transaction,
+    options?: { skipPreflight?: boolean; preflightCommitment?: string },
+  ) => Promise<string | { signature: string }>;
+}
+
+const DEFAULT_DEVNET_RPC =
+  process.env.NEXT_PUBLIC_SOLANA_ATTESTATION_RPC_URL ?? "https://api.devnet.solana.com";
+
+function shorten(addr: string, head = 6, tail = 4): string {
+  if (addr.length <= head + tail + 3) return addr;
+  return `${addr.slice(0, head)}...${addr.slice(-tail)}`;
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function detectSolanaProvider(): SolanaWalletProvider | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as {
+    phantom?: { solana?: SolanaWalletProvider };
+    backpack?: { solana?: SolanaWalletProvider };
+    solflare?: SolanaWalletProvider;
+    solana?: SolanaWalletProvider;
+  };
+  const candidates = [
+    win.phantom?.solana,
+    win.backpack?.solana,
+    win.solflare,
+    win.solana,
+  ].filter((p): p is SolanaWalletProvider => Boolean(p && typeof p.connect === "function"));
+
+  if (candidates.length === 0) return null;
+  const preferred = candidates.find(
+    (p) =>
+      typeof p.signTransaction === "function" ||
+      typeof p.signAndSendTransaction === "function",
+  );
+  return preferred ?? candidates[0] ?? null;
+}
+
+export async function anchorAuditOnDevnet(opts: {
+  walletAddress: string;
+  onStage?: (stage: AnchorStage) => void;
+}): Promise<AnchorTxResult> {
+  const { walletAddress, onStage } = opts;
+
+  onStage?.("connecting");
+  const provider = detectSolanaProvider();
+  if (!provider || !provider.connect) {
+    throw new Error(
+      "No Solana browser wallet detected. Install or unlock Phantom, Backpack, or Solflare to sign and anchor this receipt on Solana Devnet.",
+    );
+  }
+
+  const connected = await provider.connect();
+  const signerAccount =
+    connected?.publicKey?.toString() ?? provider.publicKey?.toString() ?? "";
+  if (!signerAccount) {
+    throw new Error("Wallet connected, but no public key was returned. Unlock your wallet and try again.");
+  }
+
+  onStage?.("building");
+  const res = await fetch(
+    `/api/actions/voucha/${encodeURIComponent(walletAddress)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: signerAccount }),
+    },
+  );
+  const data = (await res.json()) as { transaction?: string; error?: string };
+  if (!res.ok || !data.transaction) {
+    throw new Error(data.error ?? "Failed to build Solana Memo proof transaction.");
+  }
+
+  const unsignedTxBase64 = data.transaction;
+  const tx = Transaction.from(base64ToUint8Array(unsignedTxBase64));
+
+  onStage?.("signing");
+  const connection = new Connection(DEFAULT_DEVNET_RPC, "confirmed");
+  let signature = "";
+
+  try {
+    if (typeof provider.signTransaction === "function") {
+      const signedTx = await provider.signTransaction(tx);
+      signature = await connection.sendRawTransaction(signedTx.serialize(), {
+        skipPreflight: false,
+        preflightCommitment: "confirmed",
+      });
+    } else if (typeof provider.signAndSendTransaction === "function") {
+      const sent = await provider.signAndSendTransaction(tx, {
+        skipPreflight: false,
+        preflightCommitment: "confirmed",
+      });
+      signature = typeof sent === "string" ? sent : sent.signature;
+    } else {
+      throw new Error(
+        "Connected wallet does not support signTransaction or signAndSendTransaction.",
+      );
+    }
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (/user rejected|rejected the request|cancelled|canceled/i.test(raw)) {
+      throw new Error("Transaction approval was cancelled in your wallet.");
+    }
+    if (
+      /attempt to debit an account|insufficient lamports|insufficient funds|no record of a prior credit/i.test(
+        raw,
+      )
+    ) {
+      throw new Error(
+        `Your connected Devnet wallet (${shorten(signerAccount)}) has 0 Devnet SOL for transaction fees. Fund it at https://faucet.solana.com and try again.`,
+      );
+    }
+    throw new Error(raw || "Failed to sign and broadcast Memo transaction on Solana Devnet.");
+  }
+
+  if (!signature) {
+    throw new Error("Wallet signed the transaction, but no signature was returned.");
+  }
+
+  onStage?.("confirming");
+  let confirmed = false;
+  try {
+    const latest = await connection.getLatestBlockhash("confirmed");
+    const status = await connection.confirmTransaction(
+      {
+        signature,
+        blockhash: tx.recentBlockhash ?? latest.blockhash,
+        lastValidBlockHeight: latest.lastValidBlockHeight,
+      },
+      "confirmed",
+    );
+    confirmed = !status.value.err;
+  } catch {
+    // Still return the broadcasted signature & explorer links if confirmation polling times out
+    confirmed = false;
+  }
+
+  return {
+    signature,
+    signerAccount,
+    solscanUrl: `https://solscan.io/tx/${signature}?cluster=devnet`,
+    explorerUrl: `https://explorer.solana.com/tx/${signature}?cluster=devnet`,
+    unsignedTxBase64,
+    confirmed,
+  };
+}

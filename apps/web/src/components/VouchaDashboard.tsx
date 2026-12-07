@@ -17,6 +17,7 @@ import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
+import { anchorAuditOnDevnet, type AnchorStage } from "@/lib/solana-wallet-anchor";
 
 interface AuditApiPayload {
   mode: "live" | "showcase";
@@ -30,8 +31,12 @@ interface AuditApiPayload {
 }
 
 interface AnchorState {
-  status: "idle" | "building" | "ready" | "error";
+  status: "idle" | AnchorStage | "confirmed" | "error";
   message?: string;
+  signature?: string;
+  solscanUrl?: string;
+  explorerUrl?: string;
+  signerAccount?: string;
   unsignedTxBase64?: string;
 }
 
@@ -349,45 +354,28 @@ export function VouchaDashboard() {
 
   async function handleAnchorOnchain() {
     if (!payload) return;
-    setAnchor({ status: "building" });
+    setAnchor({ status: "connecting" });
     try {
-      const win = window as unknown as {
-        solana?: {
-          connect?: () => Promise<{ publicKey: { toString: () => string } }>;
-        };
-      };
-      if (!win.solana?.connect) {
-        setAnchor({
-          status: "error",
-          message:
-            "No Solana browser wallet detected. Install or unlock Phantom, Backpack, or Solflare to sign and anchor this receipt onchain (or use Share Proof for a dial.to Blink).",
-        });
-        return;
-      }
-
-      const connected = await win.solana.connect();
-      const signerAccount = connected.publicKey.toString();
-
-      const res = await fetch(
-        `/api/actions/voucha/${encodeURIComponent(payload.audit.wallet_address)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ account: signerAccount }),
-        },
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        setAnchor({ status: "error", message: data.error ?? "Failed to build proof transaction." });
-        return;
-      }
+      const result = await anchorAuditOnDevnet({
+        walletAddress: payload.audit.wallet_address,
+        onStage: (stage) => setAnchor({ status: stage }),
+      });
       setAnchor({
-        status: "ready",
-        message: `Built signable Memo transaction for ${shorten(signerAccount)}.`,
-        unsignedTxBase64: data.transaction,
+        status: "confirmed",
+        message: result.confirmed
+          ? `Confirmed on Solana Devnet via ${shorten(result.signerAccount)}.`
+          : `Submitted to Solana Devnet via ${shorten(result.signerAccount)}.`,
+        signature: result.signature,
+        solscanUrl: result.solscanUrl,
+        explorerUrl: result.explorerUrl,
+        signerAccount: result.signerAccount,
+        unsignedTxBase64: result.unsignedTxBase64,
       });
     } catch (err) {
-      setAnchor({ status: "error", message: (err as Error).message });
+      setAnchor({
+        status: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -961,14 +949,83 @@ export function VouchaDashboard() {
                   type="button"
                   className="btn btn-primary btn-sm"
                   onClick={handleAnchorOnchain}
-                  disabled={anchor.status === "building"}
+                  disabled={
+                    anchor.status === "connecting" ||
+                    anchor.status === "building" ||
+                    anchor.status === "signing" ||
+                    anchor.status === "confirming"
+                  }
                 >
-                  {anchor.status === "building" ? "Building Tx..." : "Anchor Proof Onchain"}
+                  {anchor.status === "connecting"
+                    ? "Connecting Wallet..."
+                    : anchor.status === "building"
+                      ? "Building Tx..."
+                      : anchor.status === "signing"
+                        ? "Approve in Wallet..."
+                        : anchor.status === "confirming"
+                          ? "Confirming on Devnet..."
+                          : anchor.status === "confirmed"
+                            ? "Anchor Again"
+                            : "Anchor Proof Onchain"}
                 </button>
               </>
             }
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              {anchor.status === "confirmed" && anchor.signature && (
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderRadius: "10px",
+                    border: "1px solid rgba(74, 222, 128, 0.35)",
+                    background: "rgba(74, 222, 128, 0.08)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ fontSize: "13px", color: "#4ade80", fontWeight: 600 }}>
+                    Anchored on Solana Devnet
+                  </div>
+                  <div style={{ fontSize: "12px", color: "var(--ink-body)" }}>
+                    {anchor.message}
+                  </div>
+                  <div className="code-block mono-copy" style={{ marginBottom: 0, fontSize: "11.5px" }}>
+                    {anchor.signature}
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    {anchor.solscanUrl && (
+                      <a
+                        href={anchor.solscanUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-primary btn-sm"
+                        style={{ textDecoration: "none" }}
+                      >
+                        View on Solscan (Devnet)
+                      </a>
+                    )}
+                    {anchor.explorerUrl && (
+                      <a
+                        href={anchor.explorerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm"
+                        style={{ textDecoration: "none" }}
+                      >
+                        Solana Explorer
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {anchor.status === "error" && (
+                <div className="error-box" style={{ marginBottom: 0 }}>
+                  {anchor.message}
+                </div>
+              )}
+
               <div>
                 <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
                   <span>Solana Verdict PDA</span>
@@ -1025,26 +1082,7 @@ export function VouchaDashboard() {
                 </div>
               </div>
 
-              {anchor.status === "ready" && (
-                <div>
-                  <div style={{ fontSize: "12.5px", color: "#4ade80", fontWeight: 500, marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <span>Signable Solana Memo Transaction (Base64)</span>
-                    <GlassTooltip
-                      label="About Signable Memo Transaction"
-                      content="A serialized Solana transaction addressed to your connected wallet ready to sign and broadcast via Phantom, Backpack, or Solflare."
-                    />
-                  </div>
-                  <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
-                    {anchor.unsignedTxBase64}
-                  </div>
-                </div>
-              )}
 
-              {anchor.status === "error" && (
-                <div className="error-box" style={{ marginBottom: 0 }}>
-                  {anchor.message}
-                </div>
-              )}
             </div>
           </GlassModal>
         </>

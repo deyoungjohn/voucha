@@ -6,6 +6,7 @@ import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
+import { anchorAuditOnDevnet, type AnchorStage } from "@/lib/solana-wallet-anchor";
 
 interface ActionMetadata {
   title: string;
@@ -40,9 +41,11 @@ export function AttestationsView() {
   const [error, setError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<AuditSnapshot | null>(null);
   const [blinkMeta, setBlinkMeta] = useState<ActionMetadata | null>(null);
+  const [txSignature, setTxSignature] = useState<string | null>(null);
+  const [txSolscanUrl, setTxSolscanUrl] = useState<string | null>(null);
   const [txBase64, setTxBase64] = useState<string | null>(null);
   const [txMessage, setTxMessage] = useState<string | null>(null);
-  const [buildingTx, setBuildingTx] = useState<boolean>(false);
+  const [anchorStage, setAnchorStage] = useState<AnchorStage | null>(null);
   const [txModalOpen, setTxModalOpen] = useState<boolean>(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -78,29 +81,26 @@ export function AttestationsView() {
 
   async function handleBuildMemoTx() {
     if (!snapshot) return;
-    setBuildingTx(true);
+    setAnchorStage("connecting");
     setError(null);
     try {
-      const res = await fetch(
-        `/api/actions/voucha/${encodeURIComponent(snapshot.audit.wallet_address)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ account: "11111111111111111111111111111111" }),
-        },
+      const result = await anchorAuditOnDevnet({
+        walletAddress: snapshot.audit.wallet_address,
+        onStage: (stage) => setAnchorStage(stage),
+      });
+      setTxSignature(result.signature);
+      setTxSolscanUrl(result.solscanUrl);
+      setTxBase64(result.unsignedTxBase64);
+      setTxMessage(
+        result.confirmed
+          ? "Confirmed on Solana Devnet."
+          : "Submitted to Solana Devnet.",
       );
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Failed to build proof transaction.");
-        return;
-      }
-      setTxBase64(data.transaction ?? null);
-      setTxMessage(data.message ?? null);
       setTxModalOpen(true);
     } catch (err) {
-      setError((err as Error).message);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBuildingTx(false);
+      setAnchorStage(null);
     }
   }
 
@@ -192,9 +192,17 @@ export function AttestationsView() {
                   type="button"
                   className="btn btn-primary btn-sm"
                   onClick={handleBuildMemoTx}
-                  disabled={buildingTx}
+                  disabled={anchorStage !== null}
                 >
-                  {buildingTx ? "Building Tx..." : "Build Onchain Proof Tx"}
+                  {anchorStage === "connecting"
+                    ? "Connecting Wallet..."
+                    : anchorStage === "building"
+                      ? "Building Tx..."
+                      : anchorStage === "signing"
+                        ? "Approve in Wallet..."
+                        : anchorStage === "confirming"
+                          ? "Confirming on Devnet..."
+                          : "Anchor Proof Onchain"}
                 </button>
                 <button type="button" className="btn btn-sm" onClick={handleCopyBlink}>
                   {copiedKey === "blink" ? "Link Copied" : "Copy Blink Link"}
@@ -269,27 +277,48 @@ export function AttestationsView() {
       <GlassModal
         open={txModalOpen}
         onClose={() => setTxModalOpen(false)}
-        title="Unsigned Solana Proof Transaction"
-        description={txMessage ?? "Ready to sign with Phantom, Backpack, or any Solana Actions client."}
+        title="Anchored on Solana Devnet"
+        description={txMessage ?? "Memo attestation signed and broadcast to Solana Devnet."}
         footer={
           <>
             <button type="button" className="btn btn-sm" onClick={() => setTxModalOpen(false)}>
               Close
             </button>
-            {txBase64 && (
-              <button
-                type="button"
+            {txSolscanUrl && (
+              <a
+                href={txSolscanUrl}
+                target="_blank"
+                rel="noreferrer"
                 className="btn btn-primary btn-sm"
-                onClick={() => copyValue("tx", txBase64)}
+                style={{ textDecoration: "none" }}
               >
-                {copiedKey === "tx" ? "Copied Base64" : "Copy Base64 Tx"}
-              </button>
+                View on Solscan (Devnet)
+              </a>
             )}
           </>
         }
       >
-        <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
-          {txBase64 ?? "No transaction payload."}
+        <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+          {txSignature && (
+            <div>
+              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "5px" }}>
+                Devnet Transaction Signature
+              </div>
+              <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                {txSignature}
+              </div>
+            </div>
+          )}
+          {txBase64 && (
+            <div>
+              <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "5px" }}>
+                Signed Memo Payload (Base64)
+              </div>
+              <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                {txBase64}
+              </div>
+            </div>
+          )}
         </div>
       </GlassModal>
     </>
