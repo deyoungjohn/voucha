@@ -188,12 +188,14 @@ export function LeaderboardView() {
                       {row.medianCopyWindowSec !== null ? `${row.medianCopyWindowSec}s` : "N/A"}
                     </td>
                     <td>
-                      {row.primaryFlag ? (
-                        <span className="badge badge-block">
-                          {row.primaryFlag === "UNCOPYABLE_SNIPER" ? "Too Fast" : "Fake PnL"}
-                        </span>
+                      {row.verdict === "VERIFIED_COPYABLE" ? (
+                        <span className="badge badge-allow">Safe to Copy</span>
+                      ) : row.verdict === "ORGANIC_BUT_UNCOPYABLE" ? (
+                        <span className="badge badge-warn">Too Fast</span>
+                      ) : row.verdict === "MIXED_PROVENANCE" ? (
+                        <span className="badge badge-warn">Mixed</span>
                       ) : (
-                        <span className="badge badge-allow">Copyable</span>
+                        <span className="badge badge-block">Fake PnL</span>
                       )}
                     </td>
                     <td className="num-col">

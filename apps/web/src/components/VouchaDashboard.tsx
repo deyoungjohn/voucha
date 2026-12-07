@@ -351,12 +351,29 @@ export function VouchaDashboard() {
     if (!payload) return;
     setAnchor({ status: "building" });
     try {
+      const win = window as unknown as {
+        solana?: {
+          connect?: () => Promise<{ publicKey: { toString: () => string } }>;
+        };
+      };
+      if (!win.solana?.connect) {
+        setAnchor({
+          status: "error",
+          message:
+            "No Solana browser wallet detected. Install or unlock Phantom, Backpack, or Solflare to sign and anchor this receipt onchain (or use Share Proof for a dial.to Blink).",
+        });
+        return;
+      }
+
+      const connected = await win.solana.connect();
+      const signerAccount = connected.publicKey.toString();
+
       const res = await fetch(
         `/api/actions/voucha/${encodeURIComponent(payload.audit.wallet_address)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ account: "11111111111111111111111111111111" }),
+          body: JSON.stringify({ account: signerAccount }),
         },
       );
       const data = await res.json();
@@ -366,7 +383,7 @@ export function VouchaDashboard() {
       }
       setAnchor({
         status: "ready",
-        message: data.message,
+        message: `Built signable Memo transaction for ${shorten(signerAccount)}.`,
         unsignedTxBase64: data.transaction,
       });
     } catch (err) {
@@ -460,6 +477,8 @@ export function VouchaDashboard() {
               options={SHOWCASE_PRESETS.map((p) => ({
                 value: p.walletAddress,
                 label: p.label,
+                badge: p.badge,
+                badgeTone: p.badgeTone,
               }))}
               onValueChange={(addr) => {
                 setWalletInput(addr);
@@ -483,10 +502,11 @@ export function VouchaDashboard() {
             )}
           >
             {({ close }) => (
-              <div style={{ display: "flex", flexDirection: "column", gap: "16px", minWidth: "240px" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px", minWidth: "288px" }}>
                 <GlassRangeSlider
-                  label="Your Copy Speed"
-                  valueLabel={`${copyLatencySec}s (needs ${copyLatencySec * 3}s+ hold)`}
+                  size="sm"
+                  label="Copy Speed"
+                  valueLabel={`${copyLatencySec}s (${copyLatencySec * 3}s+ hold)`}
                   min={1}
                   max={30}
                   step={1}
@@ -494,10 +514,11 @@ export function VouchaDashboard() {
                   onChange={(val) => setCopyLatencySec(val)}
                 />
                 <GlassSwitch
+                  size="sm"
                   checked={strictSniperFilter}
                   onChange={(next) => setStrictSniperFilter(next)}
                   label="Flag Fast Snipers"
-                  description="Warn if trades exit too fast to copy"
+                  description="Warn on fast-exit snipers"
                 />
                 <button
                   type="button"
@@ -902,8 +923,12 @@ export function VouchaDashboard() {
           >
             <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                  Solana Verdict PDA
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span>Solana Verdict PDA</span>
+                  <GlassTooltip
+                    label="About Solana Verdict PDA"
+                    content="A deterministic Solana Program Derived Address keyed to this wallet so smart contracts and bots can verify its Voucha status onchain."
+                  />
                 </div>
                 <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
                   {payload.verdictPda ?? "N/A"}
@@ -911,8 +936,12 @@ export function VouchaDashboard() {
               </div>
 
               <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                  SHA-256 Evidence Merkle Root
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span>SHA-256 Evidence Merkle Root</span>
+                  <GlassTooltip
+                    label="About Evidence Merkle Root"
+                    content="A cryptographic fingerprint of every API payload and token breakdown used in this audit. Any alteration changes this hash."
+                  />
                 </div>
                 <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
                   {audit.evidence_merkle_root}
@@ -920,8 +949,12 @@ export function VouchaDashboard() {
               </div>
 
               <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                  Solana Memo Payload
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span>Solana Memo Payload</span>
+                  <GlassTooltip
+                    label="About Solana Memo Payload"
+                    content="The compact text receipt written to Solana's Memo program containing the wallet, real profit ratio, hold time, verdict, and Merkle root."
+                  />
                 </div>
                 <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
                   {payload.memoReceipt}
@@ -929,8 +962,12 @@ export function VouchaDashboard() {
               </div>
 
               <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
-                  CoinGecko Payload Citations ({audit.citations.length} payloads, {audit.api_calls_made} calls)
+                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                  <span>CoinGecko Payload Citations ({audit.citations.length} payloads, {audit.api_calls_made} calls)</span>
+                  <GlassTooltip
+                    label="About Payload Citations"
+                    content="Exact API endpoints fetched for this wallet along with the SHA-256 hash of each raw response so every number is verifiable."
+                  />
                 </div>
                 <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
                   {audit.citations.length === 0
@@ -943,8 +980,12 @@ export function VouchaDashboard() {
 
               {anchor.status === "ready" && (
                 <div>
-                  <div style={{ fontSize: "12.5px", color: "#4ade80", fontWeight: 500, marginBottom: "6px" }}>
-                    Unsigned Solana Memo Transaction (Base64)
+                  <div style={{ fontSize: "12.5px", color: "#4ade80", fontWeight: 500, marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>Signable Solana Memo Transaction (Base64)</span>
+                    <GlassTooltip
+                      label="About Signable Memo Transaction"
+                      content="A serialized Solana transaction addressed to your connected wallet ready to sign and broadcast via Phantom, Backpack, or Solflare."
+                    />
                   </div>
                   <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
                     {anchor.unsignedTxBase64}
