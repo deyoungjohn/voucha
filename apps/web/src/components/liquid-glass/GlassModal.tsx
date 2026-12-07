@@ -7,6 +7,8 @@ export interface GlassModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  size?: "default" | "compact";
+  overlay?: React.ReactNode;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -16,6 +18,8 @@ export function GlassModal({
   onClose,
   title,
   description,
+  size = "default",
+  overlay,
   children,
   footer,
 }: GlassModalProps) {
@@ -38,7 +42,11 @@ export function GlassModal({
   return (
     <div className="lg-modal-portal" role="dialog" aria-modal="true" aria-label={title}>
       <div className="lg-modal-backdrop" onClick={onClose} />
-      <div className="lg-glass-surface lg-modal-pane">
+      <div
+        className={`lg-glass-surface lg-modal-pane${
+          size === "compact" ? " lg-modal-pane-compact" : ""
+        }`}
+      >
         <div className="lg-modal-header">
           <div style={{ minWidth: 0 }}>
             <h2 className="lg-modal-title">{title}</h2>
@@ -68,6 +76,8 @@ export function GlassModal({
         <div className="lg-modal-body">{children}</div>
 
         {footer && <div className="lg-modal-footer">{footer}</div>}
+
+        {overlay}
       </div>
     </div>
   );

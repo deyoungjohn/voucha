@@ -5,6 +5,7 @@ export type AnchorStage = "connecting" | "building" | "signing" | "confirming";
 export interface AnchorTxResult {
   signature: string;
   signerAccount: string;
+  networkLabel: "Solana Mainnet" | "Solana Devnet";
   solscanUrl: string;
   explorerUrl: string;
   unsignedTxBase64: string;
@@ -164,11 +165,15 @@ export async function anchorAuditOnDevnet(opts: {
     confirmed = false;
   }
 
+  const isMainnet =
+    DEFAULT_DEVNET_RPC.includes("mainnet") && !DEFAULT_DEVNET_RPC.includes("devnet");
+  const clusterQuery = isMainnet ? "" : "?cluster=devnet";
   return {
     signature,
     signerAccount,
-    solscanUrl: `https://solscan.io/tx/${signature}?cluster=devnet`,
-    explorerUrl: `https://explorer.solana.com/tx/${signature}?cluster=devnet`,
+    networkLabel: isMainnet ? "Solana Mainnet" : "Solana Devnet",
+    solscanUrl: `https://solscan.io/tx/${signature}${clusterQuery}`,
+    explorerUrl: `https://explorer.solana.com/tx/${signature}${clusterQuery}`,
     unsignedTxBase64,
     confirmed,
   };

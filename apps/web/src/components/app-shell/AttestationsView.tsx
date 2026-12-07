@@ -42,7 +42,8 @@ export function AttestationsView() {
   const [snapshot, setSnapshot] = useState<AuditSnapshot | null>(null);
   const [blinkMeta, setBlinkMeta] = useState<ActionMetadata | null>(null);
   const [txSignature, setTxSignature] = useState<string | null>(null);
-  const [txSolscanUrl, setTxSolscanUrl] = useState<string | null>(null);
+  const [txExplorerUrl, setTxExplorerUrl] = useState<string | null>(null);
+  const [txNetworkLabel, setTxNetworkLabel] = useState<string>("Solana Devnet");
   const [txBase64, setTxBase64] = useState<string | null>(null);
   const [txMessage, setTxMessage] = useState<string | null>(null);
   const [anchorStage, setAnchorStage] = useState<AnchorStage | null>(null);
@@ -89,7 +90,8 @@ export function AttestationsView() {
         onStage: (stage) => setAnchorStage(stage),
       });
       setTxSignature(result.signature);
-      setTxSolscanUrl(result.solscanUrl);
+      setTxExplorerUrl(result.explorerUrl);
+      setTxNetworkLabel(result.networkLabel);
       setTxBase64(result.unsignedTxBase64);
       setTxMessage(
         result.confirmed
@@ -277,22 +279,23 @@ export function AttestationsView() {
       <GlassModal
         open={txModalOpen}
         onClose={() => setTxModalOpen(false)}
-        title="Anchored on Solana Devnet"
-        description={txMessage ?? "Memo attestation signed and broadcast to Solana Devnet."}
+        size="compact"
+        title={`Anchored on ${txNetworkLabel}`}
+        description={txMessage ?? `Memo attestation signed and broadcast to ${txNetworkLabel}.`}
         footer={
           <>
             <button type="button" className="btn btn-sm" onClick={() => setTxModalOpen(false)}>
               Close
             </button>
-            {txSolscanUrl && (
+            {txExplorerUrl && (
               <a
-                href={txSolscanUrl}
+                href={txExplorerUrl}
                 target="_blank"
                 rel="noreferrer"
                 className="btn btn-primary btn-sm"
                 style={{ textDecoration: "none" }}
               >
-                View on Solscan (Devnet)
+                View on Solana Explorer
               </a>
             )}
           </>

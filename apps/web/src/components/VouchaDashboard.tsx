@@ -34,7 +34,7 @@ interface AnchorState {
   status: "idle" | AnchorStage | "confirmed" | "error";
   message?: string;
   signature?: string;
-  solscanUrl?: string;
+  networkLabel?: "Solana Mainnet" | "Solana Devnet";
   explorerUrl?: string;
   signerAccount?: string;
   unsignedTxBase64?: string;
@@ -252,6 +252,7 @@ export function VouchaDashboard() {
   const [anchor, setAnchor] = useState<AnchorState>({ status: "idle" });
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [proofModalOpen, setProofModalOpen] = useState<boolean>(false);
+  const [proofMoreOpen, setProofMoreOpen] = useState<boolean>(false);
   const [showAllTokens, setShowAllTokens] = useState<boolean>(false);
 
   // Screenshot-to-Audit state
@@ -360,13 +361,14 @@ export function VouchaDashboard() {
         walletAddress: payload.audit.wallet_address,
         onStage: (stage) => setAnchor({ status: stage }),
       });
+      setProofMoreOpen(false);
       setAnchor({
         status: "confirmed",
         message: result.confirmed
-          ? `Confirmed on Solana Devnet via ${shorten(result.signerAccount)}.`
-          : `Submitted to Solana Devnet via ${shorten(result.signerAccount)}.`,
+          ? `Confirmed on ${result.networkLabel} via ${shorten(result.signerAccount)}.`
+          : `Submitted to ${result.networkLabel} via ${shorten(result.signerAccount)}.`,
         signature: result.signature,
-        solscanUrl: result.solscanUrl,
+        networkLabel: result.networkLabel,
         explorerUrl: result.explorerUrl,
         signerAccount: result.signerAccount,
         unsignedTxBase64: result.unsignedTxBase64,
@@ -930,160 +932,263 @@ export function VouchaDashboard() {
             )}
           </section>
 
-          {/* Liquid Glass Technical Proof Modal (for Judges & Power Users) */}
+          {/* Liquid Glass Technical Proof Modal (morphs into compact Anchored modal after signing) */}
           <GlassModal
             open={proofModalOpen}
-            onClose={() => setProofModalOpen(false)}
-            title="Technical Proof & Onchain Receipt"
-            description="Cryptographic hashes, Solana Verdict PDA, Memo v1 payload, and CoinGecko data citations for this audit."
-            footer={
-              <>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setProofModalOpen(false)}
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={handleAnchorOnchain}
-                  disabled={
-                    anchor.status === "connecting" ||
-                    anchor.status === "building" ||
-                    anchor.status === "signing" ||
-                    anchor.status === "confirming"
-                  }
-                >
-                  {anchor.status === "connecting"
-                    ? "Connecting Wallet..."
-                    : anchor.status === "building"
-                      ? "Building Tx..."
-                      : anchor.status === "signing"
-                        ? "Approve in Wallet..."
-                        : anchor.status === "confirming"
-                          ? "Confirming on Devnet..."
-                          : anchor.status === "confirmed"
-                            ? "Anchor Again"
-                            : "Anchor Proof Onchain"}
-                </button>
-              </>
+            onClose={() => {
+              setProofMoreOpen(false);
+              setProofModalOpen(false);
+              if (anchor.status === "confirmed" || anchor.status === "error") {
+                setAnchor({ status: "idle" });
+              }
+            }}
+            size={anchor.status === "confirmed" && anchor.signature ? "compact" : "default"}
+            title={
+              anchor.status === "confirmed" && anchor.signature
+                ? `Anchored on ${anchor.networkLabel ?? "Solana Devnet"}`
+                : "Technical Proof & Onchain Receipt"
             }
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              {anchor.status === "confirmed" && anchor.signature && (
+            description={
+              anchor.status === "confirmed" && anchor.signature
+                ? anchor.message ?? "Memo attestation signed and confirmed onchain."
+                : "Cryptographic hashes and Solana Verdict PDA for this audit."
+            }
+            overlay={
+              proofMoreOpen && anchor.status !== "confirmed" ? (
                 <div
-                  style={{
-                    padding: "12px 14px",
-                    borderRadius: "10px",
-                    border: "1px solid rgba(74, 222, 128, 0.35)",
-                    background: "rgba(74, 222, 128, 0.08)",
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: "8px",
+                  className="lg-modal-subsheet-wrap"
+                  onClick={(e) => {
+                    if (e.target === e.currentTarget) setProofMoreOpen(false);
                   }}
                 >
-                  <div style={{ fontSize: "13px", color: "#4ade80", fontWeight: 600 }}>
-                    Anchored on Solana Devnet
+                  <div className="lg-modal-subsheet">
+                    <div className="lg-modal-subsheet-header">
+                      <span style={{ fontSize: "14px", fontWeight: 600, color: "var(--ink)" }}>
+                        Memo Payload &amp; Citations
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setProofMoreOpen(false)}
+                        aria-label="Close details"
+                        className="shell-icon-btn"
+                      >
+                        <svg
+                          aria-hidden
+                          width="15"
+                          height="15"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                        >
+                          <path d="M18 6 6 18M6 6l12 12" />
+                        </svg>
+                      </button>
+                    </div>
+                    <div className="lg-modal-subsheet-body">
+                      <div>
+                        <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                          <span>Solana Memo Payload</span>
+                          <GlassTooltip
+                            label="About Solana Memo Payload"
+                            content="The compact text receipt written to Solana's Memo program containing the wallet, real profit ratio, hold time, verdict, and Merkle root."
+                          />
+                        </div>
+                        <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                          {payload.memoReceipt}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                          <span>CoinGecko Payload Citations ({audit.citations.length} payloads, {audit.api_calls_made} calls)</span>
+                          <GlassTooltip
+                            label="About Payload Citations"
+                            content="Exact API endpoints fetched for this wallet along with the SHA-256 hash of each raw response so every number is verifiable."
+                          />
+                        </div>
+                        <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                          {audit.citations.length === 0
+                            ? "No external payload citations recorded."
+                            : audit.citations
+                                .map((c) => `${c.endpoint} | sha256:${c.sha256}`)
+                                .join("\n")}
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ fontSize: "12px", color: "var(--ink-body)" }}>
-                    {anchor.message}
+                </div>
+              ) : undefined
+            }
+            footer={
+              anchor.status === "confirmed" && anchor.signature ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setProofMoreOpen(false);
+                      setProofModalOpen(false);
+                      setAnchor({ status: "idle" });
+                    }}
+                  >
+                    Close
+                  </button>
+                  {anchor.explorerUrl && (
+                    <a
+                      href={anchor.explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-primary btn-sm"
+                      style={{ textDecoration: "none" }}
+                    >
+                      View on Solana Explorer
+                    </a>
+                  )}
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setProofMoreOpen(false);
+                      setProofModalOpen(false);
+                    }}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleAnchorOnchain}
+                    disabled={
+                      anchor.status === "connecting" ||
+                      anchor.status === "building" ||
+                      anchor.status === "signing" ||
+                      anchor.status === "confirming"
+                    }
+                  >
+                    {anchor.status === "connecting"
+                      ? "Connecting Wallet..."
+                      : anchor.status === "building"
+                        ? "Building Tx..."
+                        : anchor.status === "signing"
+                          ? "Approve in Wallet..."
+                          : anchor.status === "confirming"
+                            ? "Confirming on Devnet..."
+                            : "Anchor Proof Onchain"}
+                  </button>
+                </>
+              )
+            }
+          >
+            {anchor.status === "confirmed" && anchor.signature ? (
+              <div
+                key="anchored-view"
+                className="lg-modal-morph-view"
+                style={{ display: "flex", flexDirection: "column", gap: "12px" }}
+              >
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "7px",
+                    alignSelf: "flex-start",
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    border: "1px solid rgba(74, 222, 128, 0.35)",
+                    background: "rgba(74, 222, 128, 0.1)",
+                    color: "#4ade80",
+                    fontSize: "12px",
+                    fontWeight: 500,
+                  }}
+                >
+                  <svg
+                    aria-hidden
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                  <span>Onchain Receipt Verified</span>
+                </div>
+                <div>
+                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px" }}>
+                    Transaction Signature
                   </div>
                   <div className="code-block mono-copy" style={{ marginBottom: 0, fontSize: "11.5px" }}>
                     {anchor.signature}
                   </div>
-                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                    {anchor.solscanUrl && (
-                      <a
-                        href={anchor.solscanUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-primary btn-sm"
-                        style={{ textDecoration: "none" }}
-                      >
-                        View on Solscan (Devnet)
-                      </a>
-                    )}
-                    {anchor.explorerUrl && (
-                      <a
-                        href={anchor.explorerUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn btn-sm"
-                        style={{ textDecoration: "none" }}
-                      >
-                        Solana Explorer
-                      </a>
-                    )}
+                </div>
+              </div>
+            ) : (
+              <div
+                key="proof-view"
+                className="lg-modal-morph-view"
+                style={{ display: "flex", flexDirection: "column", gap: "14px" }}
+              >
+                {anchor.status === "error" && (
+                  <div className="error-box" style={{ marginBottom: 0 }}>
+                    {anchor.message}
+                  </div>
+                )}
+
+                <div>
+                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>Solana Verdict PDA</span>
+                    <GlassTooltip
+                      label="About Solana Verdict PDA"
+                      content="A deterministic Solana Program Derived Address keyed to this wallet so smart contracts and bots can verify its Voucha status onchain."
+                    />
+                  </div>
+                  <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                    {payload.verdictPda ?? "N/A"}
                   </div>
                 </div>
-              )}
 
-              {anchor.status === "error" && (
-                <div className="error-box" style={{ marginBottom: 0 }}>
-                  {anchor.message}
+                <div>
+                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <span>SHA-256 Evidence Merkle Root</span>
+                    <GlassTooltip
+                      label="About Evidence Merkle Root"
+                      content="A cryptographic fingerprint of every API payload and token breakdown used in this audit. Any alteration changes this hash."
+                    />
+                  </div>
+                  <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
+                    {audit.evidence_merkle_root}
+                  </div>
                 </div>
-              )}
 
-              <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span>Solana Verdict PDA</span>
-                  <GlassTooltip
-                    label="About Solana Verdict PDA"
-                    content="A deterministic Solana Program Derived Address keyed to this wallet so smart contracts and bots can verify its Voucha status onchain."
-                  />
-                </div>
-                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
-                  {payload.verdictPda ?? "N/A"}
-                </div>
+                <button
+                  type="button"
+                  className="proof-see-more-btn"
+                  onClick={() => setProofMoreOpen(true)}
+                >
+                  <span>See more</span>
+                  <svg
+                    aria-hidden
+                    width="13"
+                    height="13"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="m9 18 6-6-6-6" />
+                  </svg>
+                </button>
               </div>
-
-              <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span>SHA-256 Evidence Merkle Root</span>
-                  <GlassTooltip
-                    label="About Evidence Merkle Root"
-                    content="A cryptographic fingerprint of every API payload and token breakdown used in this audit. Any alteration changes this hash."
-                  />
-                </div>
-                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
-                  {audit.evidence_merkle_root}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span>Solana Memo Payload</span>
-                  <GlassTooltip
-                    label="About Solana Memo Payload"
-                    content="The compact text receipt written to Solana's Memo program containing the wallet, real profit ratio, hold time, verdict, and Merkle root."
-                  />
-                </div>
-                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
-                  {payload.memoReceipt}
-                </div>
-              </div>
-
-              <div>
-                <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <span>CoinGecko Payload Citations ({audit.citations.length} payloads, {audit.api_calls_made} calls)</span>
-                  <GlassTooltip
-                    label="About Payload Citations"
-                    content="Exact API endpoints fetched for this wallet along with the SHA-256 hash of each raw response so every number is verifiable."
-                  />
-                </div>
-                <div className="code-block mono-copy" style={{ marginBottom: 0 }}>
-                  {audit.citations.length === 0
-                    ? "No external payload citations recorded."
-                    : audit.citations
-                        .map((c) => `${c.endpoint} | sha256:${c.sha256}`)
-                        .join("\n")}
-                </div>
-              </div>
-
-
-            </div>
+            )}
           </GlassModal>
         </>
       )}
