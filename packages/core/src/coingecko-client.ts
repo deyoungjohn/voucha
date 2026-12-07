@@ -395,17 +395,33 @@ export class CoinGeckoSolanaClient {
     let nextCursor: string | null = null;
 
     while (pagesFetched < maxPages) {
-      const res = await this.requestJson<WalletTradesResponse>(
-        `/onchain/networks/solana/wallets/${encodeURIComponent(walletAddress)}/trades`,
-        {
-          token: options.token,
-          from: options.from,
-          to: options.to,
-          include_anomalous: includeAnomalous,
-          per_page: perPage,
-          cursor,
-        },
-      );
+      let res: RawFetchResult<WalletTradesResponse>;
+      try {
+        res = await this.requestJson<WalletTradesResponse>(
+          `/onchain/networks/solana/wallets/${encodeURIComponent(walletAddress)}/trades`,
+          {
+            token: options.token,
+            from: options.from,
+            to: options.to,
+            include_anomalous: includeAnomalous,
+            per_page: perPage,
+            cursor,
+          },
+        );
+      } catch (err) {
+        if (err instanceof CoinGeckoApiError && err.status === 400 && (options.from || options.to) && !cursor) {
+          res = await this.requestJson<WalletTradesResponse>(
+            `/onchain/networks/solana/wallets/${encodeURIComponent(walletAddress)}/trades`,
+            {
+              token: options.token,
+              include_anomalous: includeAnomalous,
+              per_page: perPage,
+            },
+          );
+        } else {
+          throw err;
+        }
+      }
       citations.push(res.citation);
       pagesFetched += 1;
 
@@ -491,9 +507,11 @@ export class CoinGeckoSolanaClient {
     let windowFrom = options.from;
     let windowTo = options.to;
     if (!windowFrom && !windowTo) {
-      const nowMs = Date.now();
-      windowTo = new Date(nowMs).toISOString().slice(0, 16);
-      windowFrom = new Date(nowMs - (29 * 24 + 23) * 60 * 60 * 1000).toISOString().slice(0, 16);
+      // Buffer `to` by 5 minutes behind now to avoid HTTP 400 "future timestamp" errors from clock skew,
+      // and use a safe 29-day window strictly under CoinGecko's 30-day ceiling.
+      const toMs = Date.now() - 5 * 60 * 1000;
+      windowTo = new Date(toMs).toISOString().slice(0, 16);
+      windowFrom = new Date(toMs - 29 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16);
     }
 
     const [balancesRes, pnlRes, transfersRes, tradesRes] = await Promise.all([
