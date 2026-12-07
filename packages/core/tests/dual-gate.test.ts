@@ -387,4 +387,79 @@ describe("Dual-Gate Reconciliation Engine", () => {
     expect(result.flags.some((f) => f.code === "HISTORICAL_PNL_OUTSIDE_WINDOW")).toBe(true);
     expect(result.flags.some((f) => f.code === "TRUNCATED_HISTORY")).toBe(true);
   });
+
+  it("does not downgrade a high-volume organic trader to STAGED_PNL_REFUSE for a single tiny rapid scalp", () => {
+    const data = makeBaseData({
+      totalRealizedPnlUsd: 50000,
+      tokenPnl: [
+        makeTokenPnl({
+          tokenAddress: "MintOrganicMain",
+          symbol: "ORG",
+          realizedPnlUsd: 49900,
+          totalBuyTokenAmount: 100000,
+          totalSellTokenAmount: 100000,
+        }),
+        makeTokenPnl({
+          tokenAddress: "MintTinyScalp",
+          symbol: "SCALP",
+          realizedPnlUsd: 100,
+          totalBuyTokenAmount: 500,
+          totalSellTokenAmount: 500,
+        }),
+      ],
+      trades: {
+        items: [
+          // Large organic trade: $100,000 volume, 60s hold
+          makeTrade({
+            id: "org-buy",
+            kind: "buy",
+            toTokenAddress: "MintOrganicMain",
+            toTokenAmount: 100000,
+            volumeUsd: 50000,
+            blockNumber: 300000,
+            blockTimestampMs: 100000,
+          }),
+          makeTrade({
+            id: "org-sell",
+            kind: "sell",
+            fromTokenAddress: "MintOrganicMain",
+            toTokenAddress: SOL_MINT,
+            fromTokenAmount: 100000,
+            volumeUsd: 50000,
+            blockNumber: 300150,
+            blockTimestampMs: 160000,
+          }),
+          // Single tiny 1-block scalp: $200 volume (~0.2% of total volume)
+          makeTrade({
+            id: "scalp-buy",
+            kind: "buy",
+            toTokenAddress: "MintTinyScalp",
+            toTokenAmount: 500,
+            volumeUsd: 100,
+            blockNumber: 300500,
+            blockTimestampMs: 200000,
+          }),
+          makeTrade({
+            id: "scalp-sell",
+            kind: "sell",
+            fromTokenAddress: "MintTinyScalp",
+            toTokenAddress: SOL_MINT,
+            fromTokenAmount: 500,
+            volumeUsd: 100,
+            blockNumber: 300501,
+            blockTimestampMs: 200500,
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+    });
+
+    const result = evaluateDualGate(data);
+    expect(result.flags.some((f) => f.code === "WASH_LOOP_DETECTED")).toBe(true);
+    expect(result.verdict).toBe("VERIFIED_COPYABLE");
+    expect(result.copy_trade_gate).toBe("ALLOW");
+    expect(result.organic_profit_ratio).toBeGreaterThan(0.99);
+  });
 });

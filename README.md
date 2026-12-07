@@ -1,33 +1,27 @@
 # Voucha
 
-Autonomous Solana smart-money veracity agent and copy-trade gate across CoinGecko-indexed Solana launchpads—separating organic, copyable DEX profit from transfer-seeded supply, wash loops, and uncopyable snipers.
+Solana wallet PnL provenance engine, screenshot claim verifier, and pre-trade copy-trade gate.
 
-Built for **Long Tail: a CoinGecko API Hackathon on Solana** (AI Agents with CoinGecko Data track).
+Voucha separates genuine, copyable Solana DEX profits from transfer-seeded supply, developer handoffs, wash loops, and sub-second snipers—providing deterministic verdicts for traders, bots, and onchain integrations.
 
 ## Architecture
 
 ```text
 voucha/
 ├── packages/
-│   ├── core/            # CoinGecko Solana wallet client, RPC fallback, Dual-Gate Engine (ORPR + Copy-Window)
-│   ├── solana/          # Solana Memo attestations, Actions/Blinks payloads, x402 USDC payment gate
+│   ├── core/            # Wallet provenance client, RPC fallback, Dual-Gate Engine (ORPR + Copy-Window)
+│   ├── solana/          # Solana Memo attestations, Actions/Blinks payloads, x402 USDC payment gate, Verdict PDA SDK
 │   └── mcp/             # Grounded Voucha MCP server for autonomous trading agents
 └── apps/
-    ├── web/             # Next.js wallet-audit UI & /api/actions/voucha/[wallet] Blink endpoint
-    └── copy-gate-bot/   # Reference autonomous copy-trade filter bot (MCP + x402)
+    ├── web/             # Next.js SaaS web app & /api/actions/voucha/[wallet] Blink endpoint
+    └── copy-gate-bot/   # Reference copy-trade filter bot (MCP + REST + Jupiter quote gate)
 ```
 
-## How CoinGecko API Is Used
-- `GET /onchain/wallets/{address}/balances` & `/pnl`: Headline holdings and realized/unrealized PnL per token.
-- `GET /onchain/networks/solana/wallets/{address}/transfers`: Cursor-paginated SPL transfer provenance to isolate transfer-seeded supply.
-- `GET /onchain/networks/solana/wallets/{address}/trades?include_anomalous=true`: Anomalous/wash-trade detection and trade timestamps for copy-window latency calculation.
-- `GET /onchain/networks/solana/tokens/{address}/info`: Creator (`developer_address`) and launchpad graduation attribution.
-
-## How Solana Is Used
-- **Solana Memo Attestations:** Compact SHA-256 verdict receipt anchored onchain.
-- **Solana Actions / Blinks:** Shareable wallet verification card for X, Telegram, and `fomo.family` Clans.
-- **Solana x402 Gate:** Pay-per-audit USDC micropayment gate for autonomous copy-trade bots.
-- **Solana RPC Fallback:** Program PDA verification (to avoid false positives on bonding-curve graduations) and oldest native SOL funding-source checks.
+## Capabilities
+- **Dual-Gate Provenance Engine:** Computes Organic Realized Profit Ratio (ORPR) and median copy-window latency across Solana launchpads, flagging transfer-seeded supply, dev handoffs, anomalous swaps, and wash loops.
+- **Screenshot-to-Audit Verification:** Reconciles uploaded trading PnL screenshots against onchain wallet history.
+- **Two-Sided Open Leaderboard:** Persistent, background-refreshed index separating copyable organic traders from staged PnL wallets.
+- **Solana Onchain Primitives:** Memo v1 receipts, 117-byte Verdict PDA schema, Solana Actions/Blinks v2.2.1, and x402 USDC micropayment gating.
 
 ## Local Setup
 
@@ -38,5 +32,3 @@ npm run typecheck
 npm test
 npm run build
 ```
-
-*Data powered by [CoinGecko API](https://www.coingecko.com/en/api).*
