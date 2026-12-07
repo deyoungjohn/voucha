@@ -1,0 +1,209 @@
+import {
+  Connection,
+  Keypair,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  TransactionInstruction,
+  sendAndConfirmTransaction,
+} from "@solana/web3.js";
+import type { OnchainPaymentVerifier, X402PaymentHeaderPayload } from "./x402.js";
+
+export const SPL_TOKEN_PROGRAM_ID = new PublicKey(
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+);
+export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey(
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+);
+
+export function deriveAssociatedTokenAddress(owner: PublicKey, mint: PublicKey): PublicKey {
+  const [ata] = PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), SPL_TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+  return ata;
+}
+
+/**
+ * Builds an Associated Token Account `CreateIdempotent` instruction (opcode 1).
+ * Safe whether the recipient's USDC ATA already exists or needs creation.
+ */
+export function buildCreateIdempotentAtaInstruction(params: {
+  payer: PublicKey;
+  ata: PublicKey;
+  owner: PublicKey;
+  mint: PublicKey;
+}): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: params.ata, isSigner: false, isWritable: true },
+      { pubkey: params.owner, isSigner: false, isWritable: false },
+      { pubkey: params.mint, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: SPL_TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]), // CreateIdempotent
+  });
+}
+
+/**
+ * Builds a standard SPL Token `TransferChecked` instruction (opcode 12).
+ */
+export function buildSplTransferCheckedInstruction(params: {
+  sourceAta: PublicKey;
+  mint: PublicKey;
+  destinationAta: PublicKey;
+  owner: PublicKey;
+  amountAtomic: bigint;
+  decimals: number;
+}): TransactionInstruction {
+  const data = Buffer.alloc(10);
+  data.writeUInt8(12, 0); // TransferChecked opcode
+  data.writeBigUInt64LE(params.amountAtomic, 1);
+  data.writeUInt8(params.decimals, 9);
+
+  return new TransactionInstruction({
+    programId: SPL_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: params.sourceAta, isSigner: false, isWritable: true },
+      { pubkey: params.mint, isSigner: false, isWritable: false },
+      { pubkey: params.destinationAta, isSigner: false, isWritable: true },
+      { pubkey: params.owner, isSigner: true, isWritable: false },
+    ],
+    data,
+  });
+}
+
+export interface TokenBalanceEntry {
+  mint: string;
+  owner?: string;
+  uiTokenAmount?: {
+    amount?: string;
+  };
+}
+
+/**
+ * Pure helper that computes the net atomic SPL token delta received by `payToOwner`
+ * for `mint` between preTokenBalances and postTokenBalances.
+ */
+export function computeRecipientSplDelta(params: {
+  preTokenBalances?: TokenBalanceEntry[] | null;
+  postTokenBalances?: TokenBalanceEntry[] | null;
+  payToOwner: string;
+  mint: string;
+}): bigint {
+  const sumFor = (entries?: TokenBalanceEntry[] | null): bigint => {
+    if (!entries) return 0n;
+    let total = 0n;
+    for (const entry of entries) {
+      if (entry.mint === params.mint && entry.owner === params.payToOwner) {
+        const raw = entry.uiTokenAmount?.amount;
+        if (raw) {
+          try {
+            total += BigInt(raw);
+          } catch {
+            // ignore malformed entry
+          }
+        }
+      }
+    }
+    return total;
+  };
+
+  return sumFor(params.postTokenBalances) - sumFor(params.preTokenBalances);
+}
+
+/**
+ * Creates a real Solana RPC onchain verifier for x402 USDC payments.
+ * Confirms the transaction succeeded and that `payTo` received >= `requiredAtomic`
+ * of the expected USDC mint.
+ */
+export function createSolanaOnchainX402Verifier(rpcUrl: string): OnchainPaymentVerifier {
+  const connection = new Connection(rpcUrl, "confirmed");
+
+  return async (
+    payment: X402PaymentHeaderPayload,
+    requiredAtomic: bigint,
+  ): Promise<boolean> => {
+    const sig = payment.payload.signature?.trim();
+    if (!sig || sig.length < 32) return false;
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        const tx = await connection.getParsedTransaction(sig, {
+          commitment: "confirmed",
+          maxSupportedTransactionVersion: 0,
+        });
+        if (tx) {
+          if (tx.meta?.err) return false;
+          const delta = computeRecipientSplDelta({
+            preTokenBalances: tx.meta?.preTokenBalances as TokenBalanceEntry[] | null,
+            postTokenBalances: tx.meta?.postTokenBalances as TokenBalanceEntry[] | null,
+            payToOwner: payment.payload.payTo,
+            mint: payment.payload.mint,
+          });
+          return delta >= requiredAtomic;
+        }
+      } catch {
+        // retry transient RPC lag
+      }
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+    return false;
+  };
+}
+
+/**
+ * Signs and broadcasts a real SPL USDC transfer from `payerKeypair` to `payToAddress`.
+ */
+export async function sendSplUsdcPayment(params: {
+  rpcUrl: string;
+  payerKeypair: Keypair;
+  payToAddress: string;
+  mintAddress: string;
+  amountAtomic: bigint;
+  decimals?: number;
+  isMainnet?: boolean;
+}): Promise<{ signature: string; explorerUrl: string }> {
+  const connection = new Connection(params.rpcUrl, "confirmed");
+  const mint = new PublicKey(params.mintAddress);
+  const payTo = new PublicKey(params.payToAddress);
+  const payer = params.payerKeypair.publicKey;
+  const decimals = params.decimals ?? 6;
+
+  const sourceAta = deriveAssociatedTokenAddress(payer, mint);
+  const destinationAta = deriveAssociatedTokenAddress(payTo, mint);
+
+  const tx = new Transaction();
+  tx.add(
+    buildCreateIdempotentAtaInstruction({
+      payer,
+      ata: destinationAta,
+      owner: payTo,
+      mint,
+    }),
+  );
+  tx.add(
+    buildSplTransferCheckedInstruction({
+      sourceAta,
+      mint,
+      destinationAta,
+      owner: payer,
+      amountAtomic: params.amountAtomic,
+      decimals,
+    }),
+  );
+
+  const signature = await sendAndConfirmTransaction(connection, tx, [params.payerKeypair], {
+    commitment: "confirmed",
+  });
+  const clusterQuery = params.isMainnet === false ? "?cluster=devnet" : "";
+  return {
+    signature,
+    explorerUrl: `https://explorer.solana.com/tx/${signature}${clusterQuery}`,
+  };
+}
