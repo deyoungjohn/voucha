@@ -774,46 +774,93 @@ export function VouchaDashboard() {
             </div>
           </section>
 
-          {/* Plain-English Red Flags */}
+          {/* Plain-English Findings */}
           <section className="panel" style={{ marginBottom: "16px" }}>
-            <div className="panel-heading">
-              <span>What We Found</span>
-              <span className="meta-kv">
-                {audit.flags.length === 0 ? "All clear" : `${audit.flags.length} warning${audit.flags.length > 1 ? "s" : ""}`}
-              </span>
-            </div>
-
-            {audit.flags.length === 0 ? (
-              <div
-                className="flag-card"
-                style={{
-                  background: "var(--verified-bg)",
-                  borderColor: "var(--verified-border)",
-                  marginBottom: 0,
-                }}
-              >
-                <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
-                  Clean wallet — no free dev transfers, wash loops, or uncopyable sniper behavior found.
-                </div>
-              </div>
-            ) : (
-              groupHumanFlags(audit.flags).map((detail) => {
-                return (
-                  <div key={detail.key} className="flag-card">
-                    <div className="flag-header">
-                      <span
-                        className={`flag-title ${detail.severity === "warn" ? "flag-title-warn" : ""}`}
-                        style={{ fontSize: "13.5px", fontWeight: 600 }}
-                      >
-                        {detail.title}
-                      </span>
-                      <GlassTooltip label="Technical flag code" content={detail.technical} />
-                    </div>
-                    <div className="flag-desc">{detail.summary}</div>
+            {(() => {
+              const grouped = groupHumanFlags(audit.flags);
+              const isSafe = audit.verdict === "VERIFIED_COPYABLE";
+              return (
+                <>
+                  <div className="panel-heading">
+                    <span>What We Found</span>
+                    <span className="meta-kv">
+                      {isSafe
+                        ? "0 blocking flags"
+                        : grouped.length === 0
+                          ? "All clear"
+                          : `${grouped.length} issue${grouped.length > 1 ? "s" : ""}`}
+                    </span>
                   </div>
-                );
-              })
-            )}
+
+                  {isSafe ? (
+                    <>
+                      <div
+                        className="flag-card"
+                        style={{
+                          background: "var(--verified-bg)",
+                          borderColor: "var(--verified-border)",
+                          marginBottom: grouped.length > 0 ? "10px" : 0,
+                        }}
+                      >
+                        <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
+                          Passed all copy-trade checks — {(audit.organic_profit_ratio * 100).toFixed(1)}% of profits came from real DEX buys with a copyable hold window.
+                        </div>
+                      </div>
+                      {grouped.length > 0 && (
+                        <details className="minor-notes-details">
+                          <summary className="minor-notes-summary">
+                            Minor non-blocking notes already filtered out ({grouped.length})
+                          </summary>
+                          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
+                            {grouped.map((detail) => (
+                              <div key={detail.key} className="flag-card" style={{ marginBottom: 0 }}>
+                                <div className="flag-header">
+                                  <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--ink-body)" }}>
+                                    {detail.title}
+                                  </span>
+                                  <GlassTooltip label="Technical flag code" content={detail.technical} />
+                                </div>
+                                <div className="flag-desc" style={{ color: "var(--ink-secondary)" }}>
+                                  {detail.summary}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                    </>
+                  ) : grouped.length === 0 ? (
+                    <div
+                      className="flag-card"
+                      style={{
+                        background: "var(--verified-bg)",
+                        borderColor: "var(--verified-border)",
+                        marginBottom: 0,
+                      }}
+                    >
+                      <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
+                        Clean wallet — no free dev transfers, wash loops, or uncopyable sniper behavior found.
+                      </div>
+                    </div>
+                  ) : (
+                    grouped.map((detail) => (
+                      <div key={detail.key} className="flag-card">
+                        <div className="flag-header">
+                          <span
+                            className={`flag-title ${detail.severity === "warn" ? "flag-title-warn" : ""}`}
+                            style={{ fontSize: "13.5px", fontWeight: 600 }}
+                          >
+                            {detail.title}
+                          </span>
+                          <GlassTooltip label="Technical flag code" content={detail.technical} />
+                        </div>
+                        <div className="flag-desc">{detail.summary}</div>
+                      </div>
+                    ))
+                  )}
+                </>
+              );
+            })()}
           </section>
 
           {/* Clean Token Breakdown */}
