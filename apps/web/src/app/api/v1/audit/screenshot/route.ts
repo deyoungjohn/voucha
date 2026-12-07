@@ -25,20 +25,21 @@ const EXTRACTION_PROMPT = [
   "wallet_or_handle_if_visible (string or null), extraction_confidence (0..1 number).",
 ].join(" ");
 
-// Fast MoE Gemma 4 26B first (low latency, stays under 16K TPM), then Gemma 4 31B, then Gemini 2.5 Flash Lite
+// Live-verified Google AI Studio + multi-provider OpenRouter free vision chain
 const DEFAULT_GOOGLE_MODELS = [
   "gemma-4-26b-a4b-it",
   "gemma-4-31b-it",
-  "gemini-2.5-flash-lite",
+  "gemini-3-flash-preview",
 ];
 
 const DEFAULT_OPENROUTER_MODELS = [
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
   "google/gemma-4-26b-a4b-it:free",
   "google/gemma-4-31b-it:free",
-  "qwen/qwen2.5-vl-72b-instruct:free",
 ];
 
-const PER_MODEL_TIMEOUT_MS = 10_000;
+const PER_MODEL_TIMEOUT_MS = 12_000;
 
 function parseJsonClaim(rawText: string): ExtractedScreenshotClaim | null {
   const stripped = rawText
@@ -101,8 +102,8 @@ async function extractWithGoogleModel(
       },
     ],
     generationConfig: isGemma
-      ? { maxOutputTokens: 300, temperature: 0.1 }
-      : { maxOutputTokens: 300, temperature: 0.1, responseMimeType: "application/json" },
+      ? { maxOutputTokens: 1024, temperature: 0.1 }
+      : { maxOutputTokens: 1024, temperature: 0.1, responseMimeType: "application/json" },
   };
 
   try {
@@ -146,7 +147,7 @@ async function extractWithOpenRouterModel(
       body: JSON.stringify({
         model,
         temperature: 0.1,
-        max_tokens: 300,
+        max_tokens: 1024,
         messages: [
           {
             role: "user",
