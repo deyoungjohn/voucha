@@ -6,7 +6,8 @@ import { GlassPopupAnchor, GlassPopupSurface, useGlassPopup } from "./glass-popu
 export interface GlassSelectOption {
   value: string;
   label: string;
-  hint?: string;
+  badge?: string;
+  badgeTone?: "green" | "yellow" | "red";
 }
 
 export interface GlassSelectProps {
@@ -131,22 +132,37 @@ export function GlassSelect({
                   }}
                   className={`lg-select-item ${selected ? "lg-select-item-selected" : ""}`}
                 >
-                  <span>{opt.label}</span>
-                  {selected && (
-                    <svg
-                      aria-hidden
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M20 6 9 17l-5-5" />
-                    </svg>
-                  )}
+                  <span className="lg-select-item-label">{opt.label}</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                    {opt.badge && (
+                      <span
+                        className={`lg-opt-pill ${
+                          opt.badgeTone === "green"
+                            ? "lg-opt-pill-green"
+                            : opt.badgeTone === "yellow"
+                              ? "lg-opt-pill-yellow"
+                              : "lg-opt-pill-red"
+                        }`}
+                      >
+                        {opt.badge}
+                      </span>
+                    )}
+                    {selected && (
+                      <svg
+                        aria-hidden
+                        width="13"
+                        height="13"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M20 6 9 17l-5-5" />
+                      </svg>
+                    )}
+                  </span>
                 </button>
               );
             })}

@@ -33,6 +33,8 @@ interface DecisionLogEntry {
 const PRESET_OPTIONS = SHOWCASE_PRESETS.map((p) => ({
   value: p.walletAddress,
   label: p.label,
+  badge: p.badge,
+  badgeTone: p.badgeTone,
 }));
 
 export function CopyGateView() {

@@ -13,7 +13,7 @@ import { SHOWCASE_PRESETS } from "./presets";
 export { SHOWCASE_PRESETS, type ShowcasePreset } from "./presets";
 
 function buildShowcaseForensicData(walletAddress: string): WalletForensicData | null {
-  if (walletAddress === SHOWCASE_PRESETS[0].walletAddress) {
+  if (walletAddress === "DEhkPX1111111111111111111111111111111116QKJ") {
     return {
       walletAddress,
       network: "solana",
@@ -188,7 +188,7 @@ function buildShowcaseForensicData(walletAddress: string): WalletForensicData | 
     };
   }
 
-  if (walletAddress === SHOWCASE_PRESETS[1].walletAddress) {
+  if (walletAddress === "Sn1pEr2222222222222222222222222222222229Mev") {
     return {
       walletAddress,
       network: "solana",
@@ -276,7 +276,7 @@ function buildShowcaseForensicData(walletAddress: string): WalletForensicData | 
     };
   }
 
-  if (walletAddress === SHOWCASE_PRESETS[2].walletAddress) {
+  if (walletAddress === "0rgTrd3333333333333333333333333333333337Vch") {
     return {
       walletAddress,
       network: "solana",
