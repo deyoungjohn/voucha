@@ -15,7 +15,8 @@ interface ScreenshotAuditRequest {
 }
 
 const EXTRACTION_PROMPT = [
-  "Extract the trading PnL card fields from this Solana trading screenshot as strict JSON only (no markdown fences, no commentary).",
+  "Extract the trading PnL card fields from this Solana trading screenshot as strict JSON only (no markdown, no explanation).",
+  "If PnL is shown only in SOL, estimate USD at $180/SOL or set claimed_pnl_usd to the displayed dollar amount.",
   "Return a single JSON object with keys:",
   "platform_detected ('Axiom'|'Photon'|'BullX'|'Trojan'|'GMGN'|'fomo.family'|'Unknown'),",
   "token_symbol (string like '$BONK'), token_mint_if_visible (string or null),",
@@ -24,17 +25,20 @@ const EXTRACTION_PROMPT = [
   "wallet_or_handle_if_visible (string or null), extraction_confidence (0..1 number).",
 ].join(" ");
 
+// Fast MoE Gemma 4 26B first (low latency, stays under 16K TPM), then Gemma 4 31B, then Gemini 2.5 Flash Lite
 const DEFAULT_GOOGLE_MODELS = [
-  "gemma-4-31b-it",
   "gemma-4-26b-a4b-it",
+  "gemma-4-31b-it",
   "gemini-2.5-flash-lite",
 ];
 
 const DEFAULT_OPENROUTER_MODELS = [
+  "google/gemma-4-26b-a4b-it:free",
   "google/gemma-4-31b-it:free",
   "qwen/qwen2.5-vl-72b-instruct:free",
-  "google/gemma-4-26b-a4b-it:free",
 ];
+
+const PER_MODEL_TIMEOUT_MS = 10_000;
 
 function parseJsonClaim(rawText: string): ExtractedScreenshotClaim | null {
   const stripped = rawText
@@ -83,7 +87,7 @@ async function extractWithGoogleModel(
   cleanBase64: string,
   mimeType: string,
   apiKey: string,
-): Promise<ExtractedScreenshotClaim | null> {
+): Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const isGemma = model.toLowerCase().startsWith("gemma");
 
@@ -96,29 +100,32 @@ async function extractWithGoogleModel(
         ],
       },
     ],
+    generationConfig: isGemma
+      ? { maxOutputTokens: 300, temperature: 0.1 }
+      : { maxOutputTokens: 300, temperature: 0.1, responseMimeType: "application/json" },
   };
-
-  if (!isGemma) {
-    payload.generationConfig = { responseMimeType: "application/json" };
-  }
 
   try {
     const resp = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(PER_MODEL_TIMEOUT_MS),
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      return { claim: null, error: `HTTP ${resp.status}` };
+    }
     const data = (await resp.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const rawText = data.candidates?.[0]?.content?.parts
       ?.map((p) => p.text ?? "")
       .join("\n");
-    if (!rawText) return null;
-    return parseJsonClaim(rawText);
-  } catch {
-    return null;
+    if (!rawText) return { claim: null, error: "empty response" };
+    const claim = parseJsonClaim(rawText);
+    return claim ? { claim } : { claim: null, error: "invalid json" };
+  } catch (err) {
+    return { claim: null, error: (err as Error).name === "TimeoutError" ? "timeout" : "network" };
   }
 }
 
@@ -126,7 +133,7 @@ async function extractWithOpenRouterModel(
   model: string,
   dataUrl: string,
   apiKey: string,
-): Promise<ExtractedScreenshotClaim | null> {
+): Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> {
   try {
     const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -139,6 +146,7 @@ async function extractWithOpenRouterModel(
       body: JSON.stringify({
         model,
         temperature: 0.1,
+        max_tokens: 300,
         messages: [
           {
             role: "user",
@@ -149,29 +157,33 @@ async function extractWithOpenRouterModel(
           },
         ],
       }),
+      signal: AbortSignal.timeout(PER_MODEL_TIMEOUT_MS),
     });
-    if (!resp.ok) return null;
+    if (!resp.ok) {
+      return { claim: null, error: `HTTP ${resp.status}` };
+    }
     const data = (await resp.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const rawText = data.choices?.[0]?.message?.content;
-    if (!rawText) return null;
-    return parseJsonClaim(rawText);
-  } catch {
-    return null;
+    if (!rawText) return { claim: null, error: "empty response" };
+    const claim = parseJsonClaim(rawText);
+    return claim ? { claim } : { claim: null, error: "invalid json" };
+  } catch (err) {
+    return { claim: null, error: (err as Error).name === "TimeoutError" ? "timeout" : "network" };
   }
 }
 
 async function extractClaimWithFallbackChain(
   imageBase64: string,
   mimeType: string,
-): Promise<{ claim: ExtractedScreenshotClaim; provider: string } | null> {
+): Promise<{ claim: ExtractedScreenshotClaim | null; provider: string | null; attempts: string[] }> {
   const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
   const dataUrl = imageBase64.startsWith("data:")
     ? imageBase64
     : `data:${mimeType};base64,${cleanBase64}`;
+  const attempts: string[] = [];
 
-  // 1. Google AI Studio primary chain (default: Gemma 4 31B -> Gemma 4 26B -> Gemini 2.5 Flash Lite)
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
   if (geminiKey) {
     const googleModels = (process.env.GEMINI_VISION_MODELS?.trim() || "")
@@ -181,14 +193,14 @@ async function extractClaimWithFallbackChain(
     const chain = googleModels.length > 0 ? googleModels : DEFAULT_GOOGLE_MODELS;
 
     for (const model of chain) {
-      const claim = await extractWithGoogleModel(model, cleanBase64, mimeType, geminiKey);
-      if (claim) {
-        return { claim, provider: `google:${model}` };
+      const res = await extractWithGoogleModel(model, cleanBase64, mimeType, geminiKey);
+      if (res.claim) {
+        return { claim: res.claim, provider: `google:${model}`, attempts };
       }
+      attempts.push(`google:${model}(${res.error ?? "fail"})`);
     }
   }
 
-  // 2. OpenRouter free vision fallback chain
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
   if (openRouterKey) {
     const orModels = (process.env.OPENROUTER_VISION_MODELS?.trim() || "")
@@ -198,14 +210,15 @@ async function extractClaimWithFallbackChain(
     const chain = orModels.length > 0 ? orModels : DEFAULT_OPENROUTER_MODELS;
 
     for (const model of chain) {
-      const claim = await extractWithOpenRouterModel(model, dataUrl, openRouterKey);
-      if (claim) {
-        return { claim, provider: `openrouter:${model}` };
+      const res = await extractWithOpenRouterModel(model, dataUrl, openRouterKey);
+      if (res.claim) {
+        return { claim: res.claim, provider: `openrouter:${model}`, attempts };
       }
+      attempts.push(`openrouter:${model}(${res.error ?? "fail"})`);
     }
   }
 
-  return null;
+  return { claim: null, provider: null, attempts };
 }
 
 export async function POST(request: NextRequest) {
@@ -219,13 +232,15 @@ export async function POST(request: NextRequest) {
   let extractedClaim: ExtractedScreenshotClaim | null = null;
   let extractionMode: "vision_llm" | "manual_or_fallback" = "manual_or_fallback";
   let extractionModel: string | null = null;
+  let extractionAttempts: string[] = [];
 
   if (body.imageBase64 && !body.claimOverride) {
     const res = await extractClaimWithFallbackChain(
       body.imageBase64,
       body.mimeType ?? "image/webp",
     );
-    if (res) {
+    extractionAttempts = res.attempts;
+    if (res.claim) {
       extractedClaim = res.claim;
       extractionMode = "vision_llm";
       extractionModel = res.provider;
@@ -252,6 +267,7 @@ export async function POST(request: NextRequest) {
       {
         extractionMode,
         extractionModel,
+        extractionAttempts,
         extractedClaim,
         reconciliation: null,
         audit: null,
@@ -272,6 +288,7 @@ export async function POST(request: NextRequest) {
       {
         extractionMode,
         extractionModel,
+        extractionAttempts,
         auditMode: mode,
         extractedClaim,
         reconciliation,

@@ -2650,3 +2650,40 @@ tr:last-child td {
   text-align: left;
   pointer-events: auto;
 }
+
+/* ==================== Remove Select Scrollbar & Prevent Truncation + Minor Notes ==================== */
+
+.lg-select-menu {
+  min-width: 244px;
+  max-width: 320px;
+}
+
+.lg-select-list {
+  max-height: 460px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.lg-select-list::-webkit-scrollbar {
+  display: none;
+}
+
+.minor-notes-details {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.minor-notes-summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  user-select: none;
+}
+
+.minor-notes-summary:hover {
+  color: var(--ink);
+}
