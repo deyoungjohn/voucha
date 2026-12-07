@@ -23,6 +23,7 @@
     "build": "next build",
     "start": "next start -H ${HOST:-127.0.0.1} -p ${PORT:-41780}",
     "typecheck": "tsc --noEmit",
+    "telegram:setup": "node scripts/setup-telegram-webhook.mjs",
     "clean": "rm -rf .next out"
   }
 }
