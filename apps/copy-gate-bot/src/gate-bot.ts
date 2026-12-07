@@ -39,6 +39,9 @@ export interface CopyGateDecisionLog {
   medianCopyWindowSec: number | null;
   flags: string[];
   evidenceMerkleRoot: string;
+  verdictPda?: string | null;
+  paymentMode?: string;
+  x402Settled?: boolean;
   transport: "mcp" | "http-x402";
   cached: boolean;
   reason: string;
@@ -60,6 +63,8 @@ export interface VouchaCopyGateBotConfig {
   }) => Promise<X402PaymentHeaderPayload>;
   /** Bot execution latency in seconds (default: 5s -> requires >=15s median copy window). */
   botCopyLatencySec?: number;
+  /** Request live x402 HTTP 402 challenge/settlement (`?x402=1`) on the gate endpoint. */
+  requireX402?: boolean;
   /** Decision cache TTL in seconds (default: 300s). */
   cacheTtlSec?: number;
   fetchFn?: typeof fetch;
@@ -75,6 +80,7 @@ export class VouchaCopyGateBot {
   private readonly httpBaseUrl?: string;
   private readonly buildX402Payment?: VouchaCopyGateBotConfig["buildX402Payment"];
   private readonly botCopyLatencySec: number;
+  private readonly requireX402: boolean;
   private readonly cache: MemoryTtlCache;
   private readonly fetchFn: typeof fetch;
   public readonly decisionLog: CopyGateDecisionLog[] = [];
@@ -87,6 +93,7 @@ export class VouchaCopyGateBot {
     this.httpBaseUrl = config.httpBaseUrl?.replace(/\/+$/, "");
     this.buildX402Payment = config.buildX402Payment;
     this.botCopyLatencySec = config.botCopyLatencySec ?? 5;
+    this.requireX402 = config.requireX402 ?? false;
     this.cache = new MemoryTtlCache({ defaultTtlSec: config.cacheTtlSec ?? 300 });
     this.fetchFn = config.fetchFn ?? fetch;
   }
@@ -109,12 +116,22 @@ export class VouchaCopyGateBot {
     return JSON.parse(text) as CopyGateToolResult;
   }
 
-  private async queryViaHttpX402(walletAddress: string): Promise<CopyGateToolResult> {
+  private async queryViaHttpX402(
+    walletAddress: string,
+  ): Promise<
+    CopyGateToolResult & {
+      verdict_pda?: string | null;
+      payment_mode?: string;
+      x402_settled?: boolean;
+    }
+  > {
     if (!this.httpBaseUrl) {
       throw new Error("HTTP base URL not configured.");
     }
-    const url = `${this.httpBaseUrl}/api/audit/${encodeURIComponent(walletAddress)}?latency=${this.botCopyLatencySec}`;
+    const x402Query = this.requireX402 ? "&x402=1" : "";
+    const url = `${this.httpBaseUrl}/api/v1/gate/${encodeURIComponent(walletAddress)}?latency=${this.botCopyLatencySec}${x402Query}`;
     let res = await this.fetchFn(url, { method: "GET" });
+    let x402Settled = false;
 
     if (res.status === 402) {
       if (!this.buildX402Payment) {
@@ -142,14 +159,30 @@ export class VouchaCopyGateBot {
           "X-PAYMENT": encodeX402PaymentHeader(paymentPayload),
         },
       });
+      if (res.ok) {
+        x402Settled = true;
+      }
     }
 
     if (!res.ok) {
-      throw new Error(`Voucha HTTP audit failed (${res.status}) for ${walletAddress}`);
+      throw new Error(`Voucha HTTP gate failed (${res.status}) for ${walletAddress}`);
     }
 
     const body = (await res.json()) as {
-      audit: {
+      wallet_address?: string;
+      copy_trade_gate?: "ALLOW" | "BLOCK";
+      allow?: boolean;
+      verdict?: VouchaVerdictTier;
+      organic_profit_ratio?: number;
+      headline_realized_pnl_usd?: number;
+      organic_realized_pnl_usd?: number;
+      median_copy_window_sec?: number | null;
+      required_min_copy_window_sec?: number;
+      flags?: Array<string | { code: string }>;
+      verdict_pda?: string | null;
+      evidence_merkle_root?: string;
+      payment_mode?: string;
+      audit?: {
         wallet_address: string;
         copy_trade_gate: "ALLOW" | "BLOCK";
         verdict: VouchaVerdictTier;
@@ -163,20 +196,28 @@ export class VouchaCopyGateBot {
       };
     };
 
-    const a = body.audit;
+    const raw = body.audit ?? body;
+    const rawFlags = (raw.flags ?? []).map((f) => (typeof f === "string" ? f : f.code));
+    const uniqueFlags = Array.from(new Set(rawFlags));
+    const gateDecision = raw.copy_trade_gate ?? "BLOCK";
+    const verdict = raw.verdict ?? "STAGED_PNL_REFUSE";
+
     return {
-      wallet_address: a.wallet_address,
-      copy_trade_gate: a.copy_trade_gate,
-      allow: a.copy_trade_gate === "ALLOW",
-      verdict: a.verdict,
-      organic_profit_ratio: a.organic_profit_ratio,
-      headline_realized_pnl_usd: a.headline_realized_pnl_usd,
-      organic_realized_pnl_usd: a.organic_realized_pnl_usd,
-      median_copy_window_sec: a.median_copy_window_sec,
-      required_min_copy_window_sec: a.required_min_copy_window_sec,
-      flags: a.flags.map((f) => f.code),
-      evidence_merkle_root: a.evidence_merkle_root,
-      reason: `${a.copy_trade_gate} (${a.verdict})`,
+      wallet_address: raw.wallet_address ?? walletAddress,
+      copy_trade_gate: gateDecision,
+      allow: gateDecision === "ALLOW",
+      verdict,
+      organic_profit_ratio: raw.organic_profit_ratio ?? 0,
+      headline_realized_pnl_usd: raw.headline_realized_pnl_usd ?? 0,
+      organic_realized_pnl_usd: raw.organic_realized_pnl_usd ?? 0,
+      median_copy_window_sec: raw.median_copy_window_sec ?? null,
+      required_min_copy_window_sec: raw.required_min_copy_window_sec ?? this.botCopyLatencySec * 3,
+      flags: uniqueFlags,
+      evidence_merkle_root: raw.evidence_merkle_root ?? "",
+      verdict_pda: body.verdict_pda ?? null,
+      payment_mode: body.payment_mode ?? (x402Settled ? "paid_x402" : "free_tier"),
+      x402_settled: x402Settled,
+      reason: `${gateDecision} (${verdict})`,
     };
   }
 
@@ -186,7 +227,12 @@ export class VouchaCopyGateBot {
   async evaluateSignal(signal: CopyTradeSignal): Promise<CopyGateDecisionLog> {
     const cacheKey = `gate:${signal.walletAddress}:${this.botCopyLatencySec}`;
     let cached = false;
-    let gate = await this.cache.get<CopyGateToolResult>(cacheKey);
+    type ExtendedGateResult = CopyGateToolResult & {
+      verdict_pda?: string | null;
+      payment_mode?: string;
+      x402_settled?: boolean;
+    };
+    let gate = await this.cache.get<ExtendedGateResult>(cacheKey);
     const transport: "mcp" | "http-x402" = this.mcpClient ? "mcp" : "http-x402";
 
     if (gate) {
@@ -205,8 +251,11 @@ export class VouchaCopyGateBot {
       verdict: gate.verdict,
       organicProfitRatio: gate.organic_profit_ratio,
       medianCopyWindowSec: gate.median_copy_window_sec,
-      flags: gate.flags,
+      flags: Array.from(new Set(gate.flags)),
       evidenceMerkleRoot: gate.evidence_merkle_root,
+      verdictPda: gate.verdict_pda ?? null,
+      paymentMode: gate.payment_mode,
+      x402Settled: gate.x402_settled,
       transport,
       cached,
       reason: gate.reason,
