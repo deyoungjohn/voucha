@@ -28,9 +28,14 @@ export async function GET(
     x402Param === "1" ||
     x402Param === "mainnet";
   const payToAddress =
-    process.env.X402_PAY_TO_ADDRESS ?? "VouchaTreasury111111111111111111111111111111";
+    (process.env.X402_PAY_TO_ADDRESS ?? "").trim() ||
+    "VouchaTreasury111111111111111111111111111111";
 
-  if (x402Enabled && isMainnetMode && payToAddress.startsWith("VouchaTreasury111")) {
+  if (
+    x402Enabled &&
+    isMainnetMode &&
+    (payToAddress.length < 32 || payToAddress.startsWith("VouchaTreasury111"))
+  ) {
     return NextResponse.json(
       {
         error:
@@ -56,7 +61,16 @@ export async function GET(
       priceUsdc: Number(process.env.X402_PRICE_USDC ?? "0.01") || 0.01,
       network,
     },
-    resourceUrl: request.url,
+    resourceUrl: (() => {
+      const fh = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
+      const fp = request.headers.get("x-forwarded-proto") ?? "https";
+      const base =
+        process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, "") ??
+        (fh && !fh.startsWith("localhost") && !fh.startsWith("127.0.0.1")
+          ? `${fp}://${fh}`
+          : request.nextUrl.origin);
+      return `${base}${request.nextUrl.pathname}${request.nextUrl.search}`;
+    })(),
     consumedSignatures: consumedGateSignatures,
     onchainVerifier,
   });
