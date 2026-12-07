@@ -1,11 +1,11 @@
 import {
+  ComputeBudgetProgram,
   Connection,
   Keypair,
   PublicKey,
   SystemProgram,
   Transaction,
   TransactionInstruction,
-  sendAndConfirmTransaction,
 } from "@solana/web3.js";
 import type { OnchainPaymentVerifier, X402PaymentHeaderPayload } from "./x402.js";
 
@@ -168,6 +168,7 @@ export async function sendSplUsdcPayment(params: {
   amountAtomic: bigint;
   decimals?: number;
   isMainnet?: boolean;
+  priorityMicroLamports?: number;
 }): Promise<{ signature: string; explorerUrl: string }> {
   const connection = new Connection(params.rpcUrl, "confirmed");
   const mint = new PublicKey(params.mintAddress);
@@ -178,7 +179,20 @@ export async function sendSplUsdcPayment(params: {
   const sourceAta = deriveAssociatedTokenAddress(payer, mint);
   const destinationAta = deriveAssociatedTokenAddress(payTo, mint);
 
-  const tx = new Transaction();
+  const latest = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({
+    feePayer: payer,
+    blockhash: latest.blockhash,
+    lastValidBlockHeight: latest.lastValidBlockHeight,
+  });
+
+  // Modest priority fee (~0.000006 SOL) so Mainnet leaders land the tx reliably in 1-2s
+  tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 60_000 }));
+  tx.add(
+    ComputeBudgetProgram.setComputeUnitPrice({
+      microLamports: params.priorityMicroLamports ?? 100_000,
+    }),
+  );
   tx.add(
     buildCreateIdempotentAtaInstruction({
       payer,
@@ -198,12 +212,49 @@ export async function sendSplUsdcPayment(params: {
     }),
   );
 
-  const signature = await sendAndConfirmTransaction(connection, tx, [params.payerKeypair], {
-    commitment: "confirmed",
+  tx.sign(params.payerKeypair);
+  const rawTx = tx.serialize();
+
+  // Pure HTTP broadcast + polling (avoids WebSocket 403 errors on HTTP-only RPCs like Alchemy)
+  const signature = await connection.sendRawTransaction(rawTx, {
+    skipPreflight: false,
+    preflightCommitment: "confirmed",
+    maxRetries: 5,
   });
-  const clusterQuery = params.isMainnet === false ? "?cluster=devnet" : "";
-  return {
-    signature,
-    explorerUrl: `https://explorer.solana.com/tx/${signature}${clusterQuery}`,
-  };
+
+  const deadline = Date.now() + 45_000;
+  let lastResend = Date.now();
+  while (Date.now() < deadline) {
+    const statuses = await connection.getSignatureStatuses([signature], {
+      searchTransactionHistory: true,
+    });
+    const status = statuses.value[0];
+    if (status?.err) {
+      throw new Error(`Mainnet USDC transfer failed onchain: ${JSON.stringify(status.err)}`);
+    }
+    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
+      const clusterQuery = params.isMainnet === false ? "?cluster=devnet" : "";
+      return {
+        signature,
+        explorerUrl: `https://explorer.solana.com/tx/${signature}${clusterQuery}`,
+      };
+    }
+
+    if (Date.now() - lastResend > 6_000) {
+      try {
+        await connection.sendRawTransaction(rawTx, {
+          skipPreflight: true,
+          maxRetries: 2,
+        });
+      } catch {
+        // ignore duplicate resend errors
+      }
+      lastResend = Date.now();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+  }
+
+  throw new Error(
+    `Timed out waiting for confirmation of ${signature}. Check: https://explorer.solana.com/tx/${signature}`,
+  );
 }
