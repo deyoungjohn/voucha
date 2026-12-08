@@ -58,6 +58,7 @@ export interface TelegramUpdate {
 }
 
 const SOLANA_ADDRESS_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
+const SOL_DOMAIN_RE = /\b([a-z0-9][a-z0-9-_]{0,62}\.sol)\b/i;
 
 export function escapeHtml(input: string): string {
   return input
@@ -78,6 +79,12 @@ export function extractSolanaWallet(text?: string | null): string | null {
     }
   }
   return matches[0] ?? null;
+}
+
+export function extractSolDomain(text?: string | null): string | null {
+  if (!text) return null;
+  const m = text.match(SOL_DOMAIN_RE);
+  return m?.[1]?.toLowerCase() ?? null;
 }
 
 export function extractImageFileId(msg?: TelegramMessage | null): {

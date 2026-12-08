@@ -1,4 +1,4 @@
-import type { VouchaAuditResult } from "@voucha/core";
+import { resolveSolDomainToAddress, type VouchaAuditResult } from "@voucha/core";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 
 export type AgentActionType =
@@ -201,6 +201,17 @@ export async function planAgentIntent(params: {
 
   // Strict server-side validation before any CoinGecko API call
   let resolvedWallet: string | null = params.explicitWallet?.trim() || null;
+
+  // Support forward .sol SNS domain resolution (e.g. "Audit toly.sol")
+  const solDomainMatch = `${params.explicitWallet ?? ""} ${llmPlan?.wallet_address ?? ""} ${params.prompt}`.match(
+    /\b([a-z0-9][a-z0-9-_]{0,62}\.sol)\b/i,
+  );
+  if (resolvedWallet && /\.sol$/i.test(resolvedWallet)) {
+    resolvedWallet = await resolveSolDomainToAddress(resolvedWallet);
+  }
+  if (!resolvedWallet && solDomainMatch?.[1]) {
+    resolvedWallet = await resolveSolDomainToAddress(solDomainMatch[1]);
+  }
 
   if (!resolvedWallet && llmPlan?.wallet_address && SOLANA_ADDR_RE.test(llmPlan.wallet_address)) {
     resolvedWallet = llmPlan.wallet_address.match(SOLANA_ADDR_RE)?.[0] ?? null;

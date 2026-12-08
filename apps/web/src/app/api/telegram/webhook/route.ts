@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   resolveSolanaIdentity,
+  resolveSolDomainToAddress,
+  resolveWalletOrDomain,
   type ExtractedScreenshotClaim,
   type ScreenshotReconciliationResult,
   type VouchaAuditResult,
 } from "@voucha/core";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
+import { addWatchedWallet, listWatchedWalletsForChat, removeWatchedWallet } from "@/lib/watchlist";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 import { resolveWalletAudit } from "@/lib/showcase";
 import {
   downloadTelegramImageAsBase64,
   escapeHtml,
   extractImageFileId,
+  extractSolDomain,
   extractSolanaWallet,
   formatScreenshotReportHtml,
   formatWalletVerdictHtml,
@@ -35,7 +39,7 @@ function getInternalBaseUrl(): string {
 function isBotMentionedOrCommanded(msg: TelegramMessage, botUsername: string): boolean {
   if (msg.chat.type === "private") return true;
   const combined = `${msg.text ?? ""} ${msg.caption ?? ""}`.toLowerCase();
-  if (/^\/(vouch|check|audit|start|help)(@\w+)?\b/.test(combined.trim())) {
+  if (/^\/(vouch|check|audit|watch|unwatch|watchlist|start|help)(@\w+)?\b/.test(combined.trim())) {
     return true;
   }
   if (botUsername && combined.includes(`@${botUsername.toLowerCase()}`)) {
@@ -61,7 +65,8 @@ function buildHelpHtml(botUsername: string): string {
     "",
     `1. <b>Direct Message:</b> Paste any Solana wallet address or forward a PnL screenshot right here.`,
     `2. <b>In Groups:</b> Reply to any PnL screenshot or wallet message with <code>${handle}</code> (or <code>/vouch &lt;wallet&gt;</code>).`,
-    `3. <b>Inline in Any Chat:</b> Type <code>${handle} &lt;wallet&gt;</code> in any personal chat or group and tap the verdict card.`,
+    `3. <b>Inline in Any Chat:</b> Type <code>${handle} &lt;wallet or .sol&gt;</code> in any personal chat or group and tap the verdict card.`,
+    `4. <b>24/7 Watchlist Guardian:</b> Run <code>/watch &lt;wallet or .sol&gt;</code> to get proactive alerts if a Safe-to-Copy trader degrades.`,
     "",
     `<i>Data powered by CoinGecko API · <a href="${SITE_URL}/app">voucha.incepture.dev</a></i>`,
   ].join("\n");
@@ -73,7 +78,15 @@ async function handleInlineQuery(
   inlineQuery: TelegramInlineQuery,
 ): Promise<void> {
   const query = inlineQuery.query.trim();
-  const wallet = extractSolanaWallet(query);
+  let wallet = extractSolanaWallet(query);
+  if (!wallet) {
+    const solDom = extractSolDomain(query);
+    if (solDom) {
+      wallet = await resolveSolDomainToAddress(solDom);
+    } else if (query.length >= 2 && query.length <= 24) {
+      wallet = await resolveWalletOrDomain(query);
+    }
+  }
 
   if (!wallet) {
     // Show instant showcase examples when user hasn't finished typing a wallet
@@ -188,11 +201,123 @@ async function handleMessage(
     return;
   }
 
-  const wallet =
+  if (/^\/watchlist(@\w+)?\b/i.test(rawText)) {
+    const items = await listWatchedWalletsForChat(chatId);
+    const listText =
+      items.length === 0
+        ? "No wallets watched in this chat yet. Run <code>/watch &lt;wallet or .sol&gt;</code> to enable 24/7 degradation alerts."
+        : [
+            `<b>👁️ Watched Solana Wallets (${items.length})</b>`,
+            "",
+            ...items.map((item) => {
+              const b = verdictBadge(item.lastVerdict);
+              return `• ${b.emoji} <b>${escapeHtml(item.displayName)}</b> — ${escapeHtml(b.shortLabel)} (${(item.lastOrpr * 100).toFixed(0)}% real)`;
+            }),
+            "",
+            "<i>Use /unwatch &lt;wallet&gt; to stop alerts · Data by CoinGecko API</i>",
+          ].join("\n");
+    await telegramApiCall(token, "sendMessage", {
+      chat_id: chatId,
+      reply_to_message_id: replyToId,
+      text: listText,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+    return;
+  }
+
+  let wallet =
     extractSolanaWallet(msg.text) ??
     extractSolanaWallet(msg.caption) ??
     extractSolanaWallet(msg.reply_to_message?.text) ??
     extractSolanaWallet(msg.reply_to_message?.caption);
+
+  if (!wallet) {
+    const solDom =
+      extractSolDomain(msg.text) ??
+      extractSolDomain(msg.caption) ??
+      extractSolDomain(msg.reply_to_message?.text) ??
+      extractSolDomain(msg.reply_to_message?.caption);
+    if (solDom) {
+      wallet = await resolveSolDomainToAddress(solDom);
+    } else {
+      const strippedCmd = rawText.replace(/^\/\w+(@\w+)?\s*/i, "").replace(/@\w+/g, "").trim();
+      if (strippedCmd.length >= 2 && strippedCmd.length <= 28) {
+        wallet = await resolveWalletOrDomain(strippedCmd);
+      }
+    }
+  }
+
+  if (/^\/unwatch(@\w+)?\b/i.test(rawText)) {
+    if (!wallet) {
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        reply_to_message_id: replyToId,
+        text: "Specify a wallet address or .sol domain to unwatch (e.g. <code>/unwatch toly.sol</code>).",
+        parse_mode: "HTML",
+      });
+      return;
+    }
+    const removed = await removeWatchedWallet(chatId, wallet);
+    await telegramApiCall(token, "sendMessage", {
+      chat_id: chatId,
+      reply_to_message_id: replyToId,
+      text: removed
+        ? `✅ Stopped watching <code>${escapeHtml(wallet.slice(0, 6))}…${escapeHtml(wallet.slice(-4))}</code>.`
+        : `That wallet was not on this chat's watchlist.`,
+      parse_mode: "HTML",
+    });
+    return;
+  }
+
+  if (/^\/watch(@\w+)?\b/i.test(rawText)) {
+    if (!wallet) {
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        reply_to_message_id: replyToId,
+        text: "Include a Solana wallet, .sol domain, or KOL name (e.g. <code>/watch Naruza</code> or <code>/watch toly.sol</code>).",
+        parse_mode: "HTML",
+      });
+      return;
+    }
+    await telegramApiCall(token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => undefined);
+    try {
+      const { audit, mode } = await resolveWalletAudit(wallet, 5);
+      const identity = await resolveSolanaIdentity(wallet, { skipRemoteLookup: mode === "showcase" });
+      await recordLeaderboardAudit(audit, identity);
+      await addWatchedWallet({
+        chatId,
+        walletAddress: wallet,
+        displayName: identity.displayName,
+        lastVerdict: audit.verdict,
+        lastOrpr: audit.organic_profit_ratio,
+        lastCheckedIso: new Date().toISOString(),
+      });
+      const b = verdictBadge(audit.verdict);
+      const proofUrl = `${SITE_URL}/app?wallet=${encodeURIComponent(wallet)}`;
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        reply_to_message_id: replyToId,
+        text: [
+          `👁️ <b>Now Watching ${escapeHtml(identity.displayName)}</b>`,
+          `Baseline: ${b.emoji} <b>${escapeHtml(b.label)}</b> (${(audit.organic_profit_ratio * 100).toFixed(1)}% real profit share)`,
+          "",
+          `Voucha will alert this chat automatically if this trader degrades or starts wash/transfer-seeded selling.`,
+        ].join("\n"),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: [[{ text: "Open Full Proof on Voucha", url: proofUrl }]] },
+      });
+    } catch (err) {
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        reply_to_message_id: replyToId,
+        text: `⚠️ Could not watch wallet: ${escapeHtml(err instanceof Error ? err.message : String(err))}`,
+        parse_mode: "HTML",
+      }).catch(() => undefined);
+    }
+    return;
+  }
 
   const image = extractImageFileId(msg) ?? extractImageFileId(msg.reply_to_message);
 

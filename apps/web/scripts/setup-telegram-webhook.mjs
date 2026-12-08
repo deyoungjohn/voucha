@@ -43,7 +43,10 @@ async function main() {
 
   await tg("setMyCommands", {
     commands: [
-      { command: "vouch", description: "Check a Solana wallet or replied screenshot" },
+      { command: "vouch", description: "Check a Solana wallet, .sol domain, or replied screenshot" },
+      { command: "watch", description: "Watch a trader 24/7 for PnL degradation alerts" },
+      { command: "watchlist", description: "List watched traders in this chat" },
+      { command: "unwatch", description: "Stop watching a trader" },
       { command: "help", description: "How to use Voucha in DMs, groups, and inline" },
     ],
   });

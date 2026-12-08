@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MemoryTtlCache } from "../src/cache.js";
-import { resolveSolanaIdentity } from "../src/identity.js";
+import { resolveSolanaIdentity, resolveSolDomainToAddress, resolveWalletOrDomain } from "../src/identity.js";
 
 describe("Solana .sol SNS & KOL Identity Resolver (Upgrade 4)", () => {
   it("resolves and caches Bonfida SNS .sol domain as SNS .sol verified", async () => {
@@ -42,5 +42,24 @@ describe("Solana .sol SNS & KOL Identity Resolver (Upgrade 4)", () => {
     });
     expect(unknown.displayName).toBe("Random...1111");
     expect(unknown.attributionSource).toBe("Address only");
+  });
+
+  it("forward-resolves .sol SNS domains and known KOL handles to Solana pubkeys", async () => {
+    const mockFetch = async (input: string | URL) => {
+      expect(String(input)).toContain("/resolve/toly");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ s: "ok", result: "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY" }),
+        text: async () => "",
+      };
+    };
+    const resolved = await resolveSolDomainToAddress("toly.sol", {
+      fetchFn: mockFetch as never,
+    });
+    expect(resolved).toBe("86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY");
+
+    const naruza = await resolveWalletOrDomain("Naruza");
+    expect(naruza).toBe("ASVzakePP6GNg9r95d4LPZHJDMXun6L6E4um4pu5ybJk");
   });
 });
