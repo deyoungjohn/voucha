@@ -24,6 +24,7 @@
     "start": "next start -H ${HOST:-127.0.0.1} -p ${PORT:-41780}",
     "typecheck": "tsc --noEmit",
     "telegram:setup": "node scripts/setup-telegram-webhook.mjs",
+    "leaderboard:seed100": "node scripts/seed-leaderboard-100.mjs",
     "clean": "rm -rf .next out"
   }
 }

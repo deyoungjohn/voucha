@@ -22,7 +22,7 @@ const EXTRACTION_PROMPT = [
   "token_symbol (string like '$BONK'), token_mint_if_visible (string or null),",
   "claimed_pnl_usd (number), claimed_roi_pct (number or null),",
   "claimed_bought_usd (number or null), claimed_sold_usd (number or null),",
-  "wallet_or_handle_if_visible (string or null), extraction_confidence (0..1 number).",
+  "wallet_or_handle_if_visible (string or null), has_pnl_claim (boolean — true ONLY if the image explicitly shows a trading profit/loss or ROI claim; false for wallet-only screenshots, charts, or non-PnL images), extraction_confidence (0..1 number).",
 ].join(" ");
 
 // Live-verified Google AI Studio + multi-provider OpenRouter free vision chain
@@ -77,7 +77,10 @@ function parseJsonClaim(rawText: string): ExtractedScreenshotClaim | null {
           : null,
       wallet_or_handle_if_visible: parsed.wallet_or_handle_if_visible ?? null,
       extraction_confidence: Number(parsed.extraction_confidence ?? 0.85),
-    };
+      ...(typeof (parsed as { has_pnl_claim?: unknown }).has_pnl_claim === "boolean"
+        ? { has_pnl_claim: (parsed as { has_pnl_claim: boolean }).has_pnl_claim }
+        : {}),
+    } as ExtractedScreenshotClaim & { has_pnl_claim?: boolean };
   } catch {
     return null;
   }
@@ -292,14 +295,28 @@ export async function POST(request: NextRequest) {
     };
   }
 
-  const wallet = body.walletAddress?.trim();
+  const claimWithFlag = extractedClaim as ExtractedScreenshotClaim & { has_pnl_claim?: boolean };
+  const noClaimDetected =
+    !body.claimOverride &&
+    (claimWithFlag.has_pnl_claim === false ||
+      (extractedClaim.claimed_pnl_usd === 0 &&
+        (extractedClaim.claimed_roi_pct === null || extractedClaim.claimed_roi_pct === undefined)));
+
+  const visibleWallet =
+    extractedClaim.wallet_or_handle_if_visible &&
+    /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(extractedClaim.wallet_or_handle_if_visible.trim())
+      ? extractedClaim.wallet_or_handle_if_visible.trim()
+      : undefined;
+
+  const wallet = body.walletAddress?.trim() || visibleWallet;
   if (!wallet) {
     return NextResponse.json(
       {
         extractionMode,
         extractionModel,
         extractionAttempts,
-        extractedClaim,
+        noClaimDetected,
+        extractedClaim: noClaimDetected ? null : extractedClaim,
         reconciliation: null,
         audit: null,
       },
@@ -313,7 +330,9 @@ export async function POST(request: NextRequest) {
       skipRemoteLookup: mode === "showcase",
     });
     await recordLeaderboardAudit(audit, identity);
-    const reconciliation = reconcileScreenshotClaim(extractedClaim, audit);
+    const reconciliation = noClaimDetected
+      ? null
+      : reconcileScreenshotClaim(extractedClaim, audit);
 
     return NextResponse.json(
       {
@@ -321,7 +340,8 @@ export async function POST(request: NextRequest) {
         extractionModel,
         extractionAttempts,
         auditMode: mode,
-        extractedClaim,
+        noClaimDetected,
+        extractedClaim: noClaimDetected ? null : extractedClaim,
         reconciliation,
         audit,
         identity,

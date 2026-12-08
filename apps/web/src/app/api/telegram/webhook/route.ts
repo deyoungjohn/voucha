@@ -227,14 +227,42 @@ async function handleMessage(
         signal: AbortSignal.timeout(35_000),
       });
       const ocrJson = (await ocrResp.json()) as {
-        extractedClaim?: ExtractedScreenshotClaim;
+        noClaimDetected?: boolean;
+        extractedClaim?: ExtractedScreenshotClaim | null;
         reconciliation?: ScreenshotReconciliationResult | null;
         audit?: VouchaAuditResult | null;
         error?: string;
       };
 
-      if (!ocrResp.ok || !ocrJson.extractedClaim) {
-        throw new Error(ocrJson.error ?? "Could not extract PnL claim from that screenshot.");
+      if (!ocrResp.ok) {
+        throw new Error(ocrJson.error ?? "Could not analyze that screenshot.");
+      }
+
+      if (ocrJson.noClaimDetected || !ocrJson.extractedClaim) {
+        if (ocrJson.audit) {
+          const { html, proofUrl } = formatWalletVerdictHtml({
+            audit: ocrJson.audit,
+            siteUrl: SITE_URL,
+          });
+          await telegramApiCall(token, "sendMessage", {
+            chat_id: chatId,
+            reply_to_message_id: replyToId,
+            text: `ℹ️ <i>No PnL claim found in this screenshot — ran a direct wallet audit instead:</i>\n\n${html}`,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            reply_markup: {
+              inline_keyboard: [[{ text: "Open Full Proof on Voucha", url: proofUrl }]],
+            },
+          });
+          return;
+        }
+        await telegramApiCall(token, "sendMessage", {
+          chat_id: chatId,
+          reply_to_message_id: replyToId,
+          text: "ℹ️ <b>No PnL claim detected</b> in this screenshot. Send a trading PnL card or paste a Solana wallet address to audit.",
+          parse_mode: "HTML",
+        });
+        return;
       }
 
       const { html, proofUrl } = formatScreenshotReportHtml({

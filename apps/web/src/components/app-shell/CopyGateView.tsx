@@ -6,6 +6,7 @@ import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
+import { MotionPagination } from "@/components/MotionPagination";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 
 interface GateResponse {
@@ -47,6 +48,7 @@ export function CopyGateView() {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GateResponse | null>(null);
   const [logs, setLogs] = useState<DecisionLogEntry[]>([]);
+  const [logPage, setLogPage] = useState<number>(1);
 
   async function evaluateGate(targetWallet: string, copyLatency: number) {
     const trimmed = targetWallet.trim();
@@ -210,7 +212,7 @@ export function CopyGateView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {logs.map((entry, idx) => (
+                  {logs.slice((logPage - 1) * 10, logPage * 10).map((entry, idx) => (
                     <tr key={`${entry.timestamp}-${idx}`}>
                       <td>{entry.timestamp}</td>
                       <td className="mono-copy">
@@ -233,6 +235,13 @@ export function CopyGateView() {
                 </tbody>
               </table>
             </div>
+            <MotionPagination
+              currentPage={logPage}
+              totalItems={logs.length}
+              pageSize={10}
+              onPageChange={setLogPage}
+              ariaLabel="Gate decisions pagination"
+            />
           </section>
         </>
       )}

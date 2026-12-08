@@ -146,7 +146,7 @@ export function AttestationsView() {
               void inspectWallet(next);
             }}
           />
-          <GlassButton variant="primary" type="submit" disabled={loading}>
+          <GlassButton variant="primary" type="submit" disabled={loading || wallet.trim().length < 32}>
             {loading ? "Loading..." : "Load Proof"}
           </GlassButton>
         </form>

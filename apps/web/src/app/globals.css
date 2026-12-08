@@ -2933,3 +2933,128 @@ tr:last-child td {
     min-width: 520px;
   }
 }
+
+/* Clear Disabled Button States */
+.btn:disabled,
+.lg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  pointer-events: none;
+  filter: saturate(0.5);
+}
+
+/* Smooth Spring Motion Pagination (BeUI-inspired) */
+.motion-pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.motion-pagination-meta {
+  font-size: 12px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.motion-pagination-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.motion-page-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+}
+
+.motion-page-pill {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 999px;
+  background: rgba(129, 140, 248, 0.22);
+  border: 1px solid rgba(129, 140, 248, 0.48);
+  box-shadow: 0 2px 10px rgba(99, 102, 241, 0.22);
+  transition: transform 320ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    width 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.motion-page-btn {
+  position: relative;
+  z-index: 1;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 160ms ease;
+}
+
+.motion-page-btn:hover {
+  color: var(--ink);
+}
+
+.motion-page-btn.is-active {
+  color: #fff;
+}
+
+.motion-page-ellipsis {
+  position: relative;
+  z-index: 1;
+  padding: 0 5px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.motion-page-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.motion-page-nav:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.motion-page-nav:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .motion-pagination-bar {
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 14px;
+  }
+}

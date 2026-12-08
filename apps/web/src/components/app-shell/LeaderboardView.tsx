@@ -5,6 +5,7 @@ import React, { useEffect, useState } from "react";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassTabs } from "@/components/liquid-glass/GlassTabs";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
+import { MotionPagination } from "@/components/MotionPagination";
 import type { LeaderboardEntry } from "@/lib/leaderboard";
 
 interface LeaderboardApiData {
@@ -38,6 +39,7 @@ export function LeaderboardView() {
   const [data, setData] = useState<LeaderboardApiData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [tab, setTab] = useState<"verified" | "debunked">("verified");
+  const [page, setPage] = useState<number>(1);
   const [launchpad, setLaunchpad] = useState<string>("all");
 
   async function fetchBoard(lp: string) {
@@ -112,7 +114,7 @@ export function LeaderboardView() {
           <GlassTabs
             ariaLabel="Leaderboard category"
             value={tab}
-            onValueChange={setTab}
+            onValueChange={(next) => { setTab(next); setPage(1); }}
             options={[
               { value: "verified", label: `Safe to Copy (${verifiedCount})`, dotColor: "var(--verified)" },
               { value: "debunked", label: `Fake PnL Caught (${debunkedCount})`, dotColor: "var(--refuse)" },
@@ -125,6 +127,7 @@ export function LeaderboardView() {
             options={LAUNCHPAD_OPTIONS}
             onValueChange={(lp) => {
               setLaunchpad(lp);
+              setPage(1);
               void fetchBoard(lp);
             }}
           />
@@ -142,7 +145,7 @@ export function LeaderboardView() {
                     Real Share
                     <GlassTooltip
                       label="About Real Share"
-                      content="Percentage of claimed profits that came from genuine DEX buys (ORPR)."
+                      content="Percentage of reported profits that came from genuine DEX buys (ORPR)."
                     />
                   </span>
                 </th>
@@ -165,7 +168,7 @@ export function LeaderboardView() {
                   </td>
                 </tr>
               ) : (
-                rows.map((row) => (
+                rows.slice((page - 1) * 10, page * 10).map((row) => (
                   <tr key={row.walletAddress}>
                     <td>
                       <div style={{ fontWeight: 500 }}>{row.displayName}</div>
@@ -212,6 +215,13 @@ export function LeaderboardView() {
             </tbody>
           </table>
         </div>
+        <MotionPagination
+          currentPage={page}
+          totalItems={rows.length}
+          pageSize={10}
+          onPageChange={setPage}
+          ariaLabel="Leaderboard pagination"
+        />
       </section>
     </>
   );
