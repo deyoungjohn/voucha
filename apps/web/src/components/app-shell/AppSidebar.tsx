@@ -84,7 +84,7 @@ function NetworkStatusCard({
             <>
               <span className="shell-account-meta">
                 <span className="shell-account-title">Solana Mainnet</span>
-                <span className="shell-account-sub">20 Launchpads Live</span>
+                <span className="shell-account-sub">Data by CoinGecko API</span>
               </span>
               <ShellIcon name="chevronUp" size={15} />
             </>
@@ -104,7 +104,7 @@ function NetworkStatusCard({
           </div>
           <div className="shell-popover-row">
             <span>Data Source</span>
-            <span style={{ fontWeight: 500 }}>CoinGecko Solana</span>
+            <span style={{ fontWeight: 500 }}>Data by CoinGecko API</span>
           </div>
           <Link
             href="/app/developers"

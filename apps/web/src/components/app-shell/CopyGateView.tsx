@@ -89,6 +89,51 @@ export function CopyGateView() {
 
   return (
     <>
+      <section
+        className="panel"
+        style={{
+          marginBottom: "16px",
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "12px",
+          borderColor: "rgba(74, 222, 128, 0.28)",
+          background: "rgba(74, 222, 128, 0.04)",
+        }}
+      >
+        <div style={{ minWidth: 0, flex: "1 1 280px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "4px" }}>
+            <span className="badge badge-allow" style={{ fontSize: "11.5px" }}>Mainnet x402 Live</span>
+            <span style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--ink)" }}>
+              Autonomous $0.01 USDC Agent Settlement Verified on Solana Mainnet
+            </span>
+          </div>
+          <div style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>
+            Agents pay $0.01 Mainnet USDC per gated audit via HTTP 402 → RPC balance-delta verification → bounded Jupiter quote. Data by CoinGecko API.
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+          <a
+            href="https://explorer.solana.com/tx/jPYyqijgXJfkQcSYaKWmDDrJfaSLEKqhfjajCPK6vt91oAZKFJBi4zTSP5X9Gdjii6ownH7XX6Juho6yLMZDSia"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-primary btn-sm"
+            style={{ textDecoration: "none" }}
+          >
+            Mainnet x402 Tx
+          </a>
+          <a
+            href="https://t.me/thevouchabot"
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-sm"
+            style={{ textDecoration: "none" }}
+          >
+            @thevouchabot
+          </a>
+        </div>
+      </section>
       <section className="panel" style={{ marginBottom: "16px", overflow: "visible" }}>
         <form
           className="search-row"
