@@ -86,11 +86,20 @@ function humanVerdict(audit: VouchaAuditResult): {
       pnlColor: "#fbbf24",
     };
   }
+  if (audit.verdict === "INSUFFICIENT_ACTIVITY") {
+    return {
+      banner: "verdict-neutral",
+      badge: "badge-neutral",
+      label: "Neutral — Not Enough Activity",
+      headline: "Not enough recent Solana DEX trading activity to classify this wallet as copyable or staged.",
+      pnlColor: "var(--ink)",
+    };
+  }
   return {
     banner: "verdict-block",
     badge: "badge-block",
     label: "Fake PnL — Do Not Copy",
-    headline: `Only ${(audit.organic_profit_ratio * 100).toFixed(1)}% of claimed profits came from real buys. The rest looks staged or seeded.`,
+    headline: `Only ${(audit.organic_profit_ratio * 100).toFixed(1)}% of reported profits came from real DEX buys. The rest looks staged or seeded.`,
     pnlColor: "#f87171",
   };
 }
@@ -387,11 +396,10 @@ export function VouchaDashboard() {
     setTimeout(() => setCopiedKey(null), 1600);
   }
 
-  function handleShareBlink() {
+  function handleShareAuditLink() {
     if (!payload || typeof window === "undefined") return;
-    const actionUrl = `${window.location.origin}/api/actions/voucha/${encodeURIComponent(payload.audit.wallet_address)}`;
-    const blinkUrl = `https://dial.to/?action=solana-action:${encodeURIComponent(actionUrl)}`;
-    copyValue("blink", blinkUrl);
+    const auditUrl = `${window.location.origin}/app?wallet=${encodeURIComponent(payload.audit.wallet_address)}`;
+    copyValue("audit-link", auditUrl);
   }
 
   const audit = payload?.audit;
@@ -437,29 +445,22 @@ export function VouchaDashboard() {
               e.target.value = "";
             }}
           />
-          <GlassButton
-            disabled={screenshotLoading}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            {screenshotLoading ? "Scanning..." : "Upload Screenshot"}
-          </GlassButton>
-          <GlassButton variant="primary" type="submit" disabled={loading}>
-            {loading ? "Checking..." : "Check Wallet"}
-          </GlassButton>
+          <div className="search-actions">
+            <GlassButton
+              disabled={screenshotLoading}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {screenshotLoading ? "Scanning..." : "Upload Screenshot"}
+            </GlassButton>
+            <GlassButton variant="primary" type="submit" disabled={loading}>
+              {loading ? "Checking..." : "Check Wallet"}
+            </GlassButton>
+          </div>
         </form>
 
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "10px",
-            marginTop: "12px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            <span style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>Try an example:</span>
+        <div className="search-subrow">
+          <div className="example-picker-group">
+            <span className="example-picker-label">Try an example:</span>
             <GlassSelect
               ariaLabel="Pick a real Solana trader wallet example"
               placeholder="Select a real Solana wallet..."
@@ -492,7 +493,7 @@ export function VouchaDashboard() {
             )}
           >
             {({ close }) => (
-              <div style={{ display: "flex", flexDirection: "column", gap: "14px", minWidth: "288px" }}>
+              <div className="settings-popover-body">
                 <GlassRangeSlider
                   size="sm"
                   label="Copy Speed"
@@ -688,7 +689,7 @@ export function VouchaDashboard() {
               </button>
             </div>
 
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            <div className="verdict-actions">
               <button
                 type="button"
                 className="btn btn-sm"
@@ -696,8 +697,8 @@ export function VouchaDashboard() {
               >
                 Technical Proof
               </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleShareBlink}>
-                {copiedKey === "blink" ? "Link Copied" : "Share Proof"}
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleShareAuditLink}>
+                {copiedKey === "audit-link" ? "Link Copied" : "Copy Audit Link"}
               </button>
             </div>
           </section>
@@ -706,9 +707,9 @@ export function VouchaDashboard() {
           <section className="kpi-grid">
             <div className="kpi-card">
               <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span>Claimed Profit</span>
+                <span>Reported Profit</span>
                 <GlassTooltip
-                  label="About Claimed Profit"
+                  label="About Reported Profit"
                   content="Total realized PnL shown on standard trackers before removing free dev tokens or wash trades."
                 />
               </div>
@@ -819,6 +820,19 @@ export function VouchaDashboard() {
                         </details>
                       )}
                     </>
+                  ) : audit.verdict === "INSUFFICIENT_ACTIVITY" ? (
+                    <div
+                      className="flag-card"
+                      style={{
+                        borderColor: "var(--border-strong)",
+                        background: "rgba(255, 255, 255, 0.03)",
+                        marginBottom: 0,
+                      }}
+                    >
+                      <div className="flag-desc" style={{ color: "var(--ink-body)", fontWeight: 500 }}>
+                        Not enough recent Solana DEX trading volume to classify — this wallet appears to mostly hold assets or make occasional swaps.
+                      </div>
+                    </div>
                   ) : grouped.length === 0 ? (
                     <div
                       className="flag-card"
@@ -870,10 +884,10 @@ export function VouchaDashboard() {
               </span>
               <button
                 type="button"
-                className="btn btn-ghost btn-sm"
+                className="caption-link-btn"
                 onClick={() => setProofModalOpen(true)}
               >
-                Learn more &amp; Onchain Proof
+                Learn more ›
               </button>
             </div>
             <div className="table-wrap">
@@ -882,7 +896,7 @@ export function VouchaDashboard() {
                   <tr>
                     <th>Token</th>
                     <th>Launchpad</th>
-                    <th className="num-col">Claimed</th>
+                    <th className="num-col">Reported</th>
                     <th className="num-col">Real Profit</th>
                     <th className="num-col">Hold Time</th>
                   </tr>

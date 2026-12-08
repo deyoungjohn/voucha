@@ -2777,3 +2777,159 @@ tr:last-child td {
 .minor-notes-summary:hover {
   color: var(--ink);
 }
+
+/* Neutral Verdict Tier (INSUFFICIENT_ACTIVITY) */
+.verdict-neutral {
+  border-left: 3px solid rgba(148, 163, 184, 0.65);
+}
+
+.badge-neutral {
+  background: rgba(148, 163, 184, 0.14);
+  color: #cbd5e1;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+}
+
+/* Search bar actions, example picker, settings popover & caption link */
+.search-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.search-subrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.example-picker-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.example-picker-label {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.settings-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 288px;
+  max-width: 100%;
+}
+
+.verdict-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.caption-link-btn {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+.caption-link-btn:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .search-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-row .input {
+    width: 100%;
+  }
+
+  .search-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .search-actions > * {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .search-subrow {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .example-picker-group {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .example-picker-group .lg-select-root,
+  .example-picker-group .lg-select-trigger {
+    width: 100%;
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  /* Keep Settings popover cleanly inside the mobile viewport (never cut off left edge) */
+  .search-subrow .lg-menu-wrap {
+    width: 100%;
+  }
+
+  .lg-menu-panel.lg-menu-down-right,
+  .lg-menu-panel.lg-menu-down-left {
+    left: 0 !important;
+    right: auto !important;
+    width: min(320px, calc(100vw - 44px));
+    max-width: calc(100vw - 44px);
+    min-width: 0;
+  }
+
+  .settings-popover-body {
+    width: 100%;
+  }
+
+  .verdict-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+
+  .verdict-actions > * {
+    width: 100%;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table-wrap table {
+    min-width: 520px;
+  }
+}

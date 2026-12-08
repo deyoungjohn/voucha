@@ -123,7 +123,7 @@ function humanFlagLabel(code: string): string {
     case "ANOMALOUS_TRADES_DETECTED":
       return "Flagged anomalous swaps";
     case "HISTORICAL_PNL_OUTSIDE_WINDOW":
-      return "Claimed profits outside recent 30d window";
+      return "Reported profits outside recent 30d window";
     case "TRUNCATED_HISTORY":
       return "High-activity wallet (recent window sampled)";
     default:
@@ -144,6 +144,9 @@ export function verdictBadge(verdict: VouchaAuditResult["verdict"]): {
   }
   if (verdict === "MIXED_PROVENANCE") {
     return { emoji: "🟡", label: "Mixed Signals — Be Careful", shortLabel: "Mixed" };
+  }
+  if (verdict === "INSUFFICIENT_ACTIVITY") {
+    return { emoji: "⚪", label: "Neutral — Not Enough Activity", shortLabel: "Neutral" };
   }
   return { emoji: "🔴", label: "Fake PnL — Do Not Copy", shortLabel: "Fake PnL" };
 }
@@ -169,12 +172,14 @@ export function formatWalletVerdictHtml(params: {
   const lines = [
     `${badge.emoji} <b>${badge.label}</b> — ${titleName}`,
     "",
-    `• <b>Claimed Profit:</b> ${fmtUsd(audit.headline_realized_pnl_usd)}`,
+    `• <b>Reported Profit:</b> ${fmtUsd(audit.headline_realized_pnl_usd)}`,
     `• <b>Real Profit:</b> ${fmtUsd(audit.organic_realized_pnl_usd)} (<b>${orprPct}%</b> organic)`,
     `• <b>Hold Time:</b> ${escapeHtml(holdText)}`,
   ];
 
-  if (audit.verdict === "VERIFIED_COPYABLE") {
+  if (audit.verdict === "INSUFFICIENT_ACTIVITY") {
+    lines.push("• <b>Note:</b> Not enough recent Solana DEX trading volume to classify.");
+  } else if (audit.verdict === "VERIFIED_COPYABLE") {
     lines.push("• <b>Blocking Flags:</b> None");
   } else if (uniqueFlags.length > 0) {
     const topFlags = uniqueFlags

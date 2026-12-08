@@ -5,7 +5,8 @@ export type VouchaVerdictTier =
   | "VERIFIED_COPYABLE"
   | "ORGANIC_BUT_UNCOPYABLE"
   | "MIXED_PROVENANCE"
-  | "STAGED_PNL_REFUSE";
+  | "STAGED_PNL_REFUSE"
+  | "INSUFFICIENT_ACTIVITY";
 
 export type CopyTradeGateDecision = "ALLOW" | "BLOCK";
 

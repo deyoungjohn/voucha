@@ -16,6 +16,7 @@ export const VERDICT_CODE: Readonly<Record<VouchaVerdictTier, number>> = {
   MIXED_PROVENANCE: 1,
   ORGANIC_BUT_UNCOPYABLE: 2,
   VERIFIED_COPYABLE: 3,
+  INSUFFICIENT_ACTIVITY: 4,
 };
 
 export const CODE_TO_VERDICT: Readonly<Record<number, VouchaVerdictTier>> = {
@@ -23,6 +24,7 @@ export const CODE_TO_VERDICT: Readonly<Record<number, VouchaVerdictTier>> = {
   1: "MIXED_PROVENANCE",
   2: "ORGANIC_BUT_UNCOPYABLE",
   3: "VERIFIED_COPYABLE",
+  4: "INSUFFICIENT_ACTIVITY",
 };
 
 export const VOUCHA_FLAG_BITS = {
