@@ -150,6 +150,9 @@ export async function recordLeaderboardAudit(
   identity: SolanaIdentity,
 ): Promise<void> {
   await ensureLoaded();
+  if (audit.verdict === "INSUFFICIENT_ACTIVITY") {
+    return;
+  }
   leaderboardMap.set(audit.wallet_address, toEntry(audit, identity));
   await persistToDisk();
 }
@@ -173,7 +176,7 @@ export async function getTwoSidedLeaderboard(options: {
     .sort((a, b) => b.organicRealizedPnlUsd - a.organicRealizedPnlUsd);
 
   const debunked = all
-    .filter((e) => e.verdict !== "VERIFIED_COPYABLE")
+    .filter((e) => e.verdict !== "VERIFIED_COPYABLE" && e.verdict !== "INSUFFICIENT_ACTIVITY")
     .sort((a, b) => b.headlineRealizedPnlUsd - a.headlineRealizedPnlUsd);
 
   return {

@@ -16,6 +16,7 @@ import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
 import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
+import { MotionPagination } from "@/components/MotionPagination";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 import { anchorAuditOnDevnet, type AnchorStage } from "@/lib/solana-wallet-anchor";
 
@@ -262,7 +263,8 @@ export function VouchaDashboard() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [proofModalOpen, setProofModalOpen] = useState<boolean>(false);
   const [proofMoreOpen, setProofMoreOpen] = useState<boolean>(false);
-  const [showAllTokens, setShowAllTokens] = useState<boolean>(false);
+  const [tokenPage, setTokenPage] = useState<number>(1);
+  const [noClaimNotice, setNoClaimNotice] = useState<string | null>(null);
 
   // Screenshot-to-Audit state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -277,7 +279,7 @@ export function VouchaDashboard() {
     setLoading(true);
     setError(null);
     setAnchor({ status: "idle" });
-    setShowAllTokens(false);
+    setTokenPage(1);
     try {
       const res = await fetch(
         `/api/audit/${encodeURIComponent(trimmed)}?latency=${encodeURIComponent(String(latency))}`,
@@ -327,8 +329,25 @@ export function VouchaDashboard() {
         setError(data.error ?? "Screenshot verification failed.");
         return;
       }
-      setExtractedClaim(data.extractedClaim as ExtractedScreenshotClaim);
-      setClaimReconciliation(data.reconciliation as ScreenshotReconciliationResult | null);
+      if (data.noClaimDetected || !data.extractedClaim) {
+        setExtractedClaim(null);
+        setClaimReconciliation(null);
+        if (data.audit?.wallet_address) {
+          setWalletInput(data.audit.wallet_address);
+          setNoClaimNotice(
+            "No PnL claim detected in this screenshot — ran a direct wallet audit on the detected address instead.",
+          );
+          void runAudit(data.audit.wallet_address, strictSniperFilter ? copyLatencySec : 1);
+        } else {
+          setNoClaimNotice(
+            "No PnL claim detected in this screenshot. Upload a trading PnL card or paste a Solana wallet address above.",
+          );
+        }
+      } else {
+        setNoClaimNotice(null);
+        setExtractedClaim(data.extractedClaim as ExtractedScreenshotClaim);
+        setClaimReconciliation(data.reconciliation as ScreenshotReconciliationResult | null);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -452,7 +471,7 @@ export function VouchaDashboard() {
             >
               {screenshotLoading ? "Scanning..." : "Upload Screenshot"}
             </GlassButton>
-            <GlassButton variant="primary" type="submit" disabled={loading}>
+            <GlassButton variant="primary" type="submit" disabled={loading || walletInput.trim().length < 32}>
               {loading ? "Checking..." : "Check Wallet"}
             </GlassButton>
           </div>
@@ -525,6 +544,31 @@ export function VouchaDashboard() {
             )}
           </GlassMenu>
         </div>
+
+        {noClaimNotice && (
+          <div
+            className="flag-card"
+            style={{
+              marginTop: "14px",
+              marginBottom: 0,
+              background: "rgba(255, 255, 255, 0.03)",
+              borderColor: "var(--border-strong)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+            }}
+          >
+            <span style={{ fontSize: "13px", color: "var(--ink-body)" }}>{noClaimNotice}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setNoClaimNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Screenshot Claim Check (only appears when user uploads a PnL card) */}
         {extractedClaim && (
@@ -902,7 +946,7 @@ export function VouchaDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {(showAllTokens ? audit.token_breakdowns : audit.token_breakdowns.slice(0, 10)).map((tok) => (
+                  {audit.token_breakdowns.slice((tokenPage - 1) * 10, tokenPage * 10).map((tok) => (
                     <tr key={tok.token_mint}>
                       <td>
                         <div style={{ fontWeight: 500 }}>{tok.symbol}</div>
@@ -931,19 +975,13 @@ export function VouchaDashboard() {
                 </tbody>
               </table>
             </div>
-            {audit.token_breakdowns.length > 10 && (
-              <div style={{ padding: "12px 20px", borderTop: "1px solid var(--border)", textAlign: "center" }}>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowAllTokens((v) => !v)}
-                >
-                  {showAllTokens
-                    ? "Show top 10 tokens"
-                    : `Show all ${audit.token_breakdowns.length} tokens`}
-                </button>
-              </div>
-            )}
+            <MotionPagination
+              currentPage={tokenPage}
+              totalItems={audit.token_breakdowns.length}
+              pageSize={10}
+              onPageChange={setTokenPage}
+              ariaLabel="Top tokens pagination"
+            />
           </section>
 
           {/* Liquid Glass Technical Proof Modal (morphs into compact Anchored modal after signing) */}
