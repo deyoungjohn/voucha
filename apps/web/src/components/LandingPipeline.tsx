@@ -79,7 +79,7 @@ const PIPELINE_STEPS: readonly PipelineStep[] = [
     summary:
       "Hashes all CoinGecko payload citations and token breakdowns into a deterministic SHA-256 Merkle root and writes a 117-byte VouchaVerdictAccount PDA.",
     rows: [
-      { key: "Verdict Code", value: "0 (STAGED_PNL_REFUSE)", tone: "refuse" },
+      { key: "Verdict Code", value: "Refused — Staged PnL", tone: "refuse" },
       { key: "Evidence Root", value: "0x4155ec613dabaffe..." },
       { key: "Freshness TTL", value: "86,400s (24h fail-closed)" },
     ],

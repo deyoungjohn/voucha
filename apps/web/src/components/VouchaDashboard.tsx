@@ -18,12 +18,12 @@ import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import { MotionPagination } from "@/components/MotionPagination";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
-import { anchorAuditOnDevnet, type AnchorStage } from "@/lib/solana-wallet-anchor";
+import { anchorAuditOnDevnet, executeBoundedJupiterCopyTrade, type AnchorStage } from "@/lib/solana-wallet-anchor";
 
-interface AgentTraceStep {
+interface AgentLogicStep {
   id: string;
-  tool: string;
-  label: string;
+  sourceLabel: string;
+  title: string;
   status: "ok" | "warn" | "blocked";
   detail: string;
 }
@@ -31,10 +31,11 @@ interface AgentTraceStep {
 interface AgentJupiterQuote {
   requestedSol: number;
   boundedSol: number;
+  outputMint: string;
   outputSymbol: string;
   outAmountUi: string;
   slippageBps: number;
-  priceImpactPct: string;
+  priceImpactLabel: string;
   routeCount: number;
 }
 
@@ -47,9 +48,10 @@ interface AuditApiPayload {
   memoReceipt: string;
   receiptHash: string;
   groundedReport: string;
-  agentTrace?: AgentTraceStep[];
+  agentPlan?: string;
+  agentTrace?: AgentLogicStep[];
   agentMemo?: string;
-  memoGenerator?: "gemini" | "deterministic";
+  suggestedFollowups?: string[];
   jupiterQuote?: AgentJupiterQuote | null;
 }
 
@@ -73,6 +75,17 @@ function fmtUsd(value: number): string {
 function shorten(addr: string, head = 6, tail = 4): string {
   if (addr.length <= head + tail + 3) return addr;
   return `${addr.slice(0, head)}...${addr.slice(-tail)}`;
+}
+
+function fmtHold(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec)) return "N/A";
+  if (sec < 60) return `${Number(sec.toFixed(1))}s`;
+  const mins = Math.floor(sec / 60);
+  const rem = Math.round(sec % 60);
+  if (mins < 60) return rem > 0 ? `${mins}m ${rem}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
 }
 
 function humanVerdict(audit: VouchaAuditResult): {
@@ -287,6 +300,12 @@ export function VouchaDashboard() {
   const [proofMoreOpen, setProofMoreOpen] = useState<boolean>(false);
   const [tokenPage, setTokenPage] = useState<number>(1);
   const [noClaimNotice, setNoClaimNotice] = useState<string | null>(null);
+  const [followupInput, setFollowupInput] = useState<string>("");
+  const [swapState, setSwapState] = useState<{
+    status: "idle" | AnchorStage | "sent" | "error";
+    message?: string;
+    explorerUrl?: string;
+  }>({ status: "idle" });
 
   // Screenshot-to-Audit state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -301,6 +320,7 @@ export function VouchaDashboard() {
     setLoading(true);
     setError(null);
     setAnchor({ status: "idle" });
+    setSwapState({ status: "idle" });
     setTokenPage(1);
     try {
       const isRawWallet = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmed);
@@ -310,6 +330,7 @@ export function VouchaDashboard() {
         body: JSON.stringify({
           prompt: trimmed,
           ...(isRawWallet ? { walletAddress: trimmed } : {}),
+          ...(payload?.audit.wallet_address ? { activeWallet: payload.audit.wallet_address } : {}),
           latencySec: latency,
           maxSol: 0.05,
         }),
@@ -408,6 +429,29 @@ export function VouchaDashboard() {
       setError((err as Error).message);
     } finally {
       setScreenshotLoading(false);
+    }
+  }
+
+  async function handleCopyTradeSwap() {
+    if (!payload?.jupiterQuote) return;
+    setSwapState({ status: "connecting" });
+    try {
+      const res = await executeBoundedJupiterCopyTrade({
+        outputMint: payload.jupiterQuote.outputMint,
+        amountSol: payload.jupiterQuote.boundedSol,
+        slippageBps: payload.jupiterQuote.slippageBps,
+        onStage: (stage) => setSwapState({ status: stage }),
+      });
+      setSwapState({
+        status: "sent",
+        message: "Bounded Jupiter copy-trade submitted on Solana Mainnet.",
+        explorerUrl: res.explorerUrl,
+      });
+    } catch (err) {
+      setSwapState({
+        status: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -796,16 +840,11 @@ export function VouchaDashboard() {
             </div>
           </section>
 
-          {/* Voucha Agent Decision Memo + 5-Step Investigative Tool Trace */}
+          {/* Voucha Agent Decision Memo + Interactive Actions + Logic Trace */}
           {(payload.agentMemo || (payload.agentTrace && payload.agentTrace.length > 0)) && (
             <section className="panel agent-trace-panel" style={{ marginBottom: "16px" }}>
               <div className="panel-heading" style={{ marginBottom: "10px" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                  <span>Agent Reasoning &amp; Action</span>
-                  <span className="agent-pill-tag">
-                    {payload.memoGenerator === "gemini" ? "Grounded AI Memo" : "Deterministic Policy"}
-                  </span>
-                </span>
+                <span>Agent Reasoning &amp; Action</span>
                 <span className="meta-kv">Data by CoinGecko API</span>
               </div>
 
@@ -815,30 +854,77 @@ export function VouchaDashboard() {
 
               {payload.jupiterQuote && audit.copy_trade_gate === "ALLOW" && (
                 <div className="agent-action-strip agent-action-allow">
-                  <div>
-                    <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#4ade80" }}>
-                      Autonomous Action: Bounded Jupiter Route Ready
+                  <div className="agent-action-flex">
+                    <div>
+                      <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#4ade80" }}>
+                        Bounded Copy-Trade Route Ready
+                      </div>
+                      <div style={{ fontSize: "12px", color: "var(--ink-body)", marginTop: "2px" }}>
+                        {payload.jupiterQuote.boundedSol} SOL →{" "}
+                        <strong>
+                          {payload.jupiterQuote.outAmountUi} {payload.jupiterQuote.outputSymbol}
+                        </strong>{" "}
+                        · Max slippage {(payload.jupiterQuote.slippageBps / 100).toFixed(1)}% · Price impact {payload.jupiterQuote.priceImpactLabel}
+                      </div>
                     </div>
-                    <div style={{ fontSize: "12px", color: "var(--ink-body)", marginTop: "2px" }}>
-                      Requested {payload.jupiterQuote.requestedSol} SOL → capped at{" "}
-                      <strong>{payload.jupiterQuote.boundedSol} SOL</strong> →{" "}
-                      <strong>
-                        {payload.jupiterQuote.outAmountUi} {payload.jupiterQuote.outputSymbol}
-                      </strong>{" "}
-                      (slippage ≤ {payload.jupiterQuote.slippageBps} bps · impact {payload.jupiterQuote.priceImpactPct}% · {payload.jupiterQuote.routeCount} route{payload.jupiterQuote.routeCount === 1 ? "" : "s"})
-                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={
+                        swapState.status === "connecting" ||
+                        swapState.status === "building" ||
+                        swapState.status === "signing"
+                      }
+                      onClick={() => void handleCopyTradeSwap()}
+                    >
+                      {swapState.status === "connecting"
+                        ? "Connecting Wallet..."
+                        : swapState.status === "building"
+                          ? "Building Swap..."
+                          : swapState.status === "signing"
+                            ? "Approve in Wallet..."
+                            : `Copy via Jupiter (${payload.jupiterQuote.boundedSol} SOL)`}
+                    </button>
                   </div>
+                  {swapState.status === "sent" && swapState.explorerUrl && (
+                    <div style={{ marginTop: "8px", fontSize: "12px", color: "#4ade80", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                      <span>{swapState.message}</span>
+                      <a
+                        href={swapState.explorerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                      >
+                        View on Solana Explorer
+                      </a>
+                    </div>
+                  )}
+                  {swapState.status === "error" && (
+                    <div style={{ marginTop: "8px", fontSize: "12px", color: "#f87171" }}>
+                      {swapState.message}
+                    </div>
+                  )}
                 </div>
               )}
 
               {audit.copy_trade_gate === "BLOCK" && (
                 <div className="agent-action-strip agent-action-block">
-                  <div style={{ fontSize: "12.5px", fontWeight: 600, color: audit.verdict === "INSUFFICIENT_ACTIVITY" ? "#cbd5e1" : "#f87171" }}>
-                    Autonomous Action: Copy-Trade Blocked (0 SOL risked)
-                  </div>
-                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginTop: "2px" }}>
-                    Refusal anchored to Evidence Merkle Root{" "}
-                    <span className="mono-copy">{audit.evidence_merkle_root.slice(0, 18)}…</span>
+                  <div className="agent-action-flex">
+                    <div>
+                      <div style={{ fontSize: "12.5px", fontWeight: 600, color: audit.verdict === "INSUFFICIENT_ACTIVITY" ? "#cbd5e1" : "#f87171" }}>
+                        Copy-Trade Blocked — Zero SOL Risked
+                      </div>
+                      <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginTop: "2px" }}>
+                        Execution paused by your copy-trade guardrails. Anchor this refusal proof onchain or ask Voucha to go deeper below.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setProofModalOpen(true)}
+                    >
+                      Anchor Refusal Onchain
+                    </button>
                   </div>
                 </div>
               )}
@@ -851,9 +937,9 @@ export function VouchaDashboard() {
                       <div className="agent-trace-content">
                         <div className="agent-trace-top">
                           <span className="agent-trace-label">
-                            {idx + 1}. {step.label}
+                            {idx + 1}. {step.title}
                           </span>
-                          <code className="agent-trace-tool">{step.tool}</code>
+                          <span className="agent-trace-source">{step.sourceLabel}</span>
                         </div>
                         <div className="agent-trace-detail">{step.detail}</div>
                       </div>
@@ -861,6 +947,53 @@ export function VouchaDashboard() {
                   ))}
                 </div>
               )}
+
+              {/* Go Deeper / Multi-Turn Agent Follow-Up */}
+              <div className="agent-followup-section">
+                {payload.suggestedFollowups && payload.suggestedFollowups.length > 0 && (
+                  <div className="agent-followup-chips">
+                    {payload.suggestedFollowups.map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        className="agent-prompt-chip"
+                        disabled={loading}
+                        onClick={() => {
+                          setFollowupInput("");
+                          void runAudit(q, strictSniperFilter ? copyLatencySec : 1);
+                        }}
+                      >
+                        {q}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <form
+                  className="agent-followup-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!followupInput.trim() || loading) return;
+                    const q = followupInput.trim();
+                    setFollowupInput("");
+                    void runAudit(q, strictSniperFilter ? copyLatencySec : 1);
+                  }}
+                >
+                  <input
+                    className="input"
+                    style={{ height: "38px", fontSize: "13px" }}
+                    value={followupInput}
+                    onChange={(e) => setFollowupInput(e.target.value)}
+                    placeholder="Ask Voucha a follow-up about this wallet (e.g. 'Simulate 0.02 SOL at 10s speed')..."
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-sm"
+                    disabled={loading || followupInput.trim().length < 3}
+                  >
+                    Ask Agent
+                  </button>
+                </form>
+              </div>
             </section>
           )}
 
@@ -920,7 +1053,7 @@ export function VouchaDashboard() {
                 />
               </div>
               <div className="kpi-value">
-                {audit.median_copy_window_sec !== null ? `${audit.median_copy_window_sec}s` : "N/A"}
+                {fmtHold(audit.median_copy_window_sec)}
               </div>
               <div className="kpi-sub">Needs {audit.required_min_copy_window_sec}s+ to copy</div>
             </div>
