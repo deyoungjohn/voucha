@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  resolveSolanaIdentity,
   resolveSolDomainToAddress,
-  resolveWalletOrDomain,
   type ExtractedScreenshotClaim,
   type ScreenshotReconciliationResult,
   type VouchaAuditResult,
 } from "@voucha/core";
+import {
+  resolveSolanaIdentityWithRegistry,
+  resolveWalletFromTextOrRegistry,
+} from "@/lib/kol-registry";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { addWatchedWallet, listWatchedWalletsForChat, removeWatchedWallet } from "@/lib/watchlist";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
@@ -83,8 +85,8 @@ async function handleInlineQuery(
     const solDom = extractSolDomain(query);
     if (solDom) {
       wallet = await resolveSolDomainToAddress(solDom);
-    } else if (query.length >= 2 && query.length <= 24) {
-      wallet = await resolveWalletOrDomain(query);
+    } else if (query.length >= 2 && query.length <= 40) {
+      wallet = await resolveWalletFromTextOrRegistry(query);
     }
   }
 
@@ -125,7 +127,7 @@ async function handleInlineQuery(
 
   try {
     const { audit, mode } = await resolveWalletAudit(wallet, 5);
-    const identity = await resolveSolanaIdentity(wallet, {
+    const identity = await resolveSolanaIdentityWithRegistry(wallet, {
       skipRemoteLookup: mode === "showcase",
     });
     await recordLeaderboardAudit(audit, identity);
@@ -190,6 +192,50 @@ async function handleMessage(
   const replyToId = msg.message_id;
   const rawText = (msg.text ?? msg.caption ?? "").trim();
 
+  const deepLinkWatchMatch = rawText.match(/^\/start(?:@\w+)?\s+watch_([1-9A-HJ-NP-Za-km-z]{32,44})\b/i);
+  if (deepLinkWatchMatch?.[1]) {
+    const targetWallet = deepLinkWatchMatch[1];
+    await telegramApiCall(token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => undefined);
+    try {
+      const { audit, mode } = await resolveWalletAudit(targetWallet, 5);
+      const identity = await resolveSolanaIdentityWithRegistry(targetWallet, {
+        skipRemoteLookup: mode === "showcase",
+      });
+      await recordLeaderboardAudit(audit, identity);
+      await addWatchedWallet({
+        chatId,
+        walletAddress: targetWallet,
+        displayName: identity.displayName,
+        lastVerdict: audit.verdict,
+        lastOrpr: audit.organic_profit_ratio,
+        lastCheckedIso: new Date().toISOString(),
+      });
+      const b = verdictBadge(audit.verdict);
+      const proofUrl = `${SITE_URL}/app?wallet=${encodeURIComponent(targetWallet)}`;
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        reply_to_message_id: replyToId,
+        text: [
+          `👁️ <b>Now Watching ${escapeHtml(identity.displayName)}</b>`,
+          `Baseline: ${b.emoji} <b>${escapeHtml(b.label)}</b> (${(audit.organic_profit_ratio * 100).toFixed(1)}% real profit share)`,
+          "",
+          `Alerts are private to this chat. Voucha will notify you automatically if this trader degrades.`,
+        ].join("\n"),
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        reply_markup: { inline_keyboard: [[{ text: "Open Full Proof on Voucha", url: proofUrl }]] },
+      });
+    } catch (err) {
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        reply_to_message_id: replyToId,
+        text: `⚠️ Could not start watching that wallet: ${escapeHtml(err instanceof Error ? err.message : String(err))}`,
+        parse_mode: "HTML",
+      }).catch(() => undefined);
+    }
+    return;
+  }
+
   if (/^\/(start|help)(@\w+)?\b/i.test(rawText)) {
     await telegramApiCall(token, "sendMessage", {
       chat_id: chatId,
@@ -242,8 +288,8 @@ async function handleMessage(
       wallet = await resolveSolDomainToAddress(solDom);
     } else {
       const strippedCmd = rawText.replace(/^\/\w+(@\w+)?\s*/i, "").replace(/@\w+/g, "").trim();
-      if (strippedCmd.length >= 2 && strippedCmd.length <= 28) {
-        wallet = await resolveWalletOrDomain(strippedCmd);
+      if (strippedCmd.length >= 2 && strippedCmd.length <= 40) {
+        wallet = await resolveWalletFromTextOrRegistry(strippedCmd);
       }
     }
   }
@@ -283,7 +329,7 @@ async function handleMessage(
     await telegramApiCall(token, "sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => undefined);
     try {
       const { audit, mode } = await resolveWalletAudit(wallet, 5);
-      const identity = await resolveSolanaIdentity(wallet, { skipRemoteLookup: mode === "showcase" });
+      const identity = await resolveSolanaIdentityWithRegistry(wallet, { skipRemoteLookup: mode === "showcase" });
       await recordLeaderboardAudit(audit, identity);
       await addWatchedWallet({
         chatId,
@@ -416,7 +462,7 @@ async function handleMessage(
 
     // Wallet-only audit
     const { audit, mode } = await resolveWalletAudit(wallet!, 5);
-    const identity = await resolveSolanaIdentity(wallet!, {
+    const identity = await resolveSolanaIdentityWithRegistry(wallet!, {
       skipRemoteLookup: mode === "showcase",
     });
     await recordLeaderboardAudit(audit, identity);

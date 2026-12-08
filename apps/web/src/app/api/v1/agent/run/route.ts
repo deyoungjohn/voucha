@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSolanaIdentity } from "@voucha/core";
+import { resolveSolanaIdentityWithRegistry } from "@/lib/kol-registry";
 import { formatGroundedForensicReport } from "@voucha/mcp";
 import {
   deriveVouchaVerdictPda,
@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
   try {
     // Stage 2: Execute verified CoinGecko API forensic audit + Dual-Gate math
     const { audit, mode } = await resolveWalletAudit(plan.walletAddress, plan.copyLatencySec);
-    const identity = await resolveSolanaIdentity(plan.walletAddress, {
+    const identity = await resolveSolanaIdentityWithRegistry(plan.walletAddress, {
       skipRemoteLookup: mode === "showcase",
     });
     await recordLeaderboardAudit(audit, identity);

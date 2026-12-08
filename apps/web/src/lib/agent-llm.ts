@@ -1,5 +1,6 @@
 import { resolveSolDomainToAddress, type VouchaAuditResult } from "@voucha/core";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
+import { lookupKolByQuery } from "@/lib/kol-registry";
 
 export type AgentActionType =
   | "audit_wallet"
@@ -220,9 +221,15 @@ export async function planAgentIntent(params: {
     resolvedWallet = params.prompt.match(SOLANA_ADDR_RE)?.[0] ?? null;
   }
   if (!resolvedWallet) {
-    const searchStr = `${llmPlan?.trader_name ?? ""} ${params.prompt}`.toLowerCase();
-    const preset = SHOWCASE_PRESETS.find((p) => searchStr.includes(p.label.toLowerCase()));
-    if (preset) resolvedWallet = preset.walletAddress;
+    const searchStr = `${llmPlan?.trader_name ?? ""} ${params.prompt}`.trim();
+    const syncedKol = await lookupKolByQuery(searchStr);
+    if (syncedKol) {
+      resolvedWallet = syncedKol.walletAddress;
+    } else {
+      const lowerSearch = searchStr.toLowerCase();
+      const preset = SHOWCASE_PRESETS.find((p) => lowerSearch.includes(p.label.toLowerCase()));
+      if (preset) resolvedWallet = preset.walletAddress;
+    }
   }
   if (!resolvedWallet && params.activeWallet && SOLANA_ADDR_RE.test(params.activeWallet)) {
     resolvedWallet = params.activeWallet.trim();

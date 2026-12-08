@@ -827,6 +827,15 @@ export function VouchaDashboard() {
             </div>
 
             <div className="verdict-actions">
+              <a
+                className="btn btn-sm"
+                href={`https://t.me/thevouchabot?start=watch_${encodeURIComponent(audit.wallet_address)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Receive private Telegram alerts if this trader degrades"
+              >
+                Watch in Telegram
+              </a>
               <button
                 type="button"
                 className="btn btn-sm"

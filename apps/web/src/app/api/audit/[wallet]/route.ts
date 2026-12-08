@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSolanaIdentity, resolveWalletOrDomain } from "@voucha/core";
+import {
+  resolveSolanaIdentityWithRegistry,
+  resolveWalletFromTextOrRegistry,
+} from "@/lib/kol-registry";
 import { formatGroundedForensicReport } from "@voucha/mcp";
 import {
   deriveVouchaVerdictPda,
@@ -17,7 +20,7 @@ export async function GET(
   context: { params: { wallet: string } },
 ) {
   const rawWallet = context.params.wallet?.trim() ?? "";
-  const wallet = (await resolveWalletOrDomain(rawWallet)) ?? rawWallet;
+  const wallet = (await resolveWalletFromTextOrRegistry(rawWallet)) ?? rawWallet;
   if (!wallet || wallet.length < 32 || wallet.length > 64) {
     return NextResponse.json(
       { error: "Invalid Solana wallet address." },
@@ -58,7 +61,7 @@ export async function GET(
 
   try {
     const { audit, mode } = await resolveWalletAudit(wallet, userCopyLatencySec);
-    const identity = await resolveSolanaIdentity(wallet, {
+    const identity = await resolveSolanaIdentityWithRegistry(wallet, {
       skipRemoteLookup: mode === "showcase",
     });
     await recordLeaderboardAudit(audit, identity);

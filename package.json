@@ -15,6 +15,10 @@
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
+    "telegram:setup": "npm run telegram:setup --workspace=@voucha/web",
+    "kols:sync": "npm run kols:sync --workspace=@voucha/web",
+    "leaderboard:seed100": "npm run leaderboard:seed100 --workspace=@voucha/web",
+    "watch:check": "npm run watch:check --workspace=@voucha/web",
     "clean": "npm run clean --workspaces --if-present"
   },
   "devDependencies": {

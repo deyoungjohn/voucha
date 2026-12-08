@@ -25,6 +25,8 @@
     "typecheck": "tsc --noEmit",
     "telegram:setup": "node scripts/setup-telegram-webhook.mjs",
     "leaderboard:seed100": "node scripts/seed-leaderboard-100.mjs",
+    "kols:sync": "node scripts/sync-kol-registry.mjs",
+    "watch:check": "node scripts/check-watchlist.mjs",
     "clean": "rm -rf .next out"
   }
 }

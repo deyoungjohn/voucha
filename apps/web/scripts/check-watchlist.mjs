@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { loadLocalEnv } from "./load-env.mjs";
+
+loadLocalEnv();
+
 const LOCAL_URL = (process.env.VOUCHA_LOCAL_URL ?? "http://127.0.0.1:41780").replace(/\/+$/, "");
 
 async function main() {
