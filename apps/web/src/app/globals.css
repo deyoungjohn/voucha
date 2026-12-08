@@ -2858,7 +2858,9 @@ tr:last-child td {
   }
 
   .search-row .input {
+    flex: none;
     width: 100%;
+    height: 42px;
   }
 
   .search-actions {
