@@ -131,7 +131,7 @@ async function handleInlineQuery(
           type: "article",
           id: `audit-${wallet.slice(0, 16)}`,
           title: `${badge.emoji} ${badge.label} (${(audit.organic_profit_ratio * 100).toFixed(0)}% Real PnL)`,
-          description: `Real: $${audit.organic_realized_pnl_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} vs Claimed: $${audit.headline_realized_pnl_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}`,
+          description: `Tap to send · Real: $${audit.organic_realized_pnl_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })} vs Reported: $${audit.headline_realized_pnl_usd.toLocaleString("en-US", { maximumFractionDigits: 0 })}`,
           input_message_content: {
             message_text: html,
             parse_mode: "HTML",

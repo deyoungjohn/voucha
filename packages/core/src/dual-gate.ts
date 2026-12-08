@@ -400,9 +400,18 @@ export function evaluateDualGate(
     washVolumeRatio >= 0.1 ||
     (washResult.washPairCount >= 2 && washVolumeRatio >= 0.03) ||
     anomalousVolumeRatio >= 0.25;
+  const isInsufficientActivity =
+    !hasDevHandoff &&
+    !confirmedWashLoop &&
+    (headlinePositivePnlSum < 50 ||
+      tokenBreakdowns.length === 0 ||
+      (data.trades.items.length < 3 && headlinePositivePnlSum < 2500));
+
   let verdict: VouchaVerdictTier;
 
-  if (organicProfitRatio < 0.4 || hasDevHandoff || confirmedWashLoop) {
+  if (isInsufficientActivity) {
+    verdict = "INSUFFICIENT_ACTIVITY";
+  } else if (organicProfitRatio < 0.4 || hasDevHandoff || confirmedWashLoop) {
     verdict = "STAGED_PNL_REFUSE";
   } else if (organicProfitRatio < 0.8 || anomalousVolumeRatio >= 0.05 || medianCopyWindowSec === null) {
     verdict = "MIXED_PROVENANCE";

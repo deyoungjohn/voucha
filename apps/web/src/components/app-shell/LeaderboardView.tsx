@@ -93,7 +93,7 @@ export function LeaderboardView() {
         <div className="kpi-card">
           <div className="kpi-label">Fake Profit Removed</div>
           <div className="kpi-value">{fmtUsd(totalFakeCaught)}</div>
-          <div className="kpi-sub">Claimed minus real profit</div>
+          <div className="kpi-sub">Reported minus real profit</div>
         </div>
       </section>
 
@@ -135,7 +135,7 @@ export function LeaderboardView() {
             <thead>
               <tr>
                 <th>Trader</th>
-                <th className="num-col">Claimed</th>
+                <th className="num-col">Reported</th>
                 <th className="num-col">Real Profit</th>
                 <th className="num-col">
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>

@@ -376,7 +376,7 @@ describe("Dual-Gate Reconciliation Engine", () => {
 
   it("emits HISTORICAL_PNL_OUTSIDE_WINDOW and TRUNCATED_HISTORY when applicable", () => {
     const data = makeBaseData({
-      tokenPnl: [makeTokenPnl({ realizedPnlUsd: 960.33 })],
+      tokenPnl: [makeTokenPnl({ realizedPnlUsd: 5000 })],
       transfers: { items: [], pagesFetched: 3, truncated: true, nextCursor: "cur_next" },
       trades: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
     });
@@ -461,5 +461,63 @@ describe("Dual-Gate Reconciliation Engine", () => {
     expect(result.verdict).toBe("VERIFIED_COPYABLE");
     expect(result.copy_trade_gate).toBe("ALLOW");
     expect(result.organic_profit_ratio).toBeGreaterThan(0.99);
+  });
+
+  it("classifies low-activity and holder wallets as neutral INSUFFICIENT_ACTIVITY instead of fake PnL", () => {
+    const emptyHolder = evaluateDualGate({
+      walletAddress: "HolderWallet1111111111111111111111111111111",
+      network: "solana",
+      fetchedAtIso: "2026-12-08T00:00:00Z",
+      totalValueUsd: 500,
+      totalRealizedPnlUsd: 0,
+      totalUnrealizedPnlUsd: 0,
+      balances: [],
+      tokenPnl: [],
+      transfers: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
+      trades: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
+      tokenInfoByMint: {},
+      launchpadsDetected: [],
+      apiCallsMade: 3,
+      citations: [],
+    });
+    expect(emptyHolder.verdict).toBe("INSUFFICIENT_ACTIVITY");
+    expect(emptyHolder.copy_trade_gate).toBe("BLOCK");
+
+    const casualHolder = evaluateDualGate({
+      walletAddress: "CasualWallet2222222222222222222222222222222",
+      network: "solana",
+      fetchedAtIso: "2026-12-08T00:00:00Z",
+      totalValueUsd: 1200,
+      totalRealizedPnlUsd: 960.39,
+      totalUnrealizedPnlUsd: 0,
+      balances: [],
+      tokenPnl: [
+        {
+          network: "solana",
+          tokenAddress: "MintSolSwap",
+          name: "Wrapped",
+          symbol: "WSOL",
+          decimals: 9,
+          realizedPnlUsd: 960.39,
+          unrealizedPnlUsd: null,
+          averageBuyPriceUsd: 120,
+          averageSellPriceUsd: 180,
+          totalBuyCount: 1,
+          totalSellCount: 1,
+          totalBuyTokenAmount: 10,
+          totalSellTokenAmount: 10,
+          totalBuyUsd: 1200,
+          totalSellUsd: 2160.39,
+        },
+      ],
+      transfers: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
+      trades: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
+      tokenInfoByMint: {},
+      launchpadsDetected: [],
+      apiCallsMade: 3,
+      citations: [],
+    });
+    expect(casualHolder.verdict).toBe("INSUFFICIENT_ACTIVITY");
+    expect(casualHolder.copy_trade_gate).toBe("BLOCK");
   });
 });
