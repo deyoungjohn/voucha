@@ -6,11 +6,11 @@ export default function AppHomePage() {
   return (
     <>
       <AppPageHeader
-        title="Check a Wallet"
-        description="Paste any Solana wallet or upload a PnL screenshot to see if the profits are real and copyable."
+        title="Voucha Agent"
+        description="Autonomous Solana veracity agent—research any wallet or PnL screenshot via CoinGecko API, enforce copy-trade guardrails, and route bounded Jupiter quotes or block staged PnL."
         action={
-          <Link href="/app/leaderboard" className="btn btn-sm">
-            View Leaderboard
+          <Link href="/app/copy-gate" className="btn btn-sm">
+            Copy-Trade Gate
           </Link>
         }
       />

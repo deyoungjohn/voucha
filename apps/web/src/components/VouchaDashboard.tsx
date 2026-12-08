@@ -20,6 +20,24 @@ import { MotionPagination } from "@/components/MotionPagination";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 import { anchorAuditOnDevnet, type AnchorStage } from "@/lib/solana-wallet-anchor";
 
+interface AgentTraceStep {
+  id: string;
+  tool: string;
+  label: string;
+  status: "ok" | "warn" | "blocked";
+  detail: string;
+}
+
+interface AgentJupiterQuote {
+  requestedSol: number;
+  boundedSol: number;
+  outputSymbol: string;
+  outAmountUi: string;
+  slippageBps: number;
+  priceImpactPct: string;
+  routeCount: number;
+}
+
 interface AuditApiPayload {
   mode: "live" | "showcase";
   paymentMode: string;
@@ -29,6 +47,10 @@ interface AuditApiPayload {
   memoReceipt: string;
   receiptHash: string;
   groundedReport: string;
+  agentTrace?: AgentTraceStep[];
+  agentMemo?: string;
+  memoGenerator?: "gemini" | "deterministic";
+  jupiterQuote?: AgentJupiterQuote | null;
 }
 
 interface AnchorState {
@@ -281,12 +303,20 @@ export function VouchaDashboard() {
     setAnchor({ status: "idle" });
     setTokenPage(1);
     try {
-      const res = await fetch(
-        `/api/audit/${encodeURIComponent(trimmed)}?latency=${encodeURIComponent(String(latency))}`,
-      );
+      const isRawWallet = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(trimmed);
+      const res = await fetch("/api/v1/agent/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt: trimmed,
+          ...(isRawWallet ? { walletAddress: trimmed } : {}),
+          latencySec: latency,
+          maxSol: 0.05,
+        }),
+      });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? `Audit request failed (${res.status})`);
+        setError(data.error ?? `Agent investigation failed (${res.status})`);
         setPayload(null);
       } else {
         setPayload(data as AuditApiPayload);
@@ -450,7 +480,7 @@ export function VouchaDashboard() {
             className="input mono-copy"
             value={walletInput}
             onChange={(e) => setWalletInput(e.target.value)}
-            placeholder="Paste a Solana wallet address..."
+            placeholder="Ask Voucha (e.g. 'Audit Naruza with 0.05 SOL') or paste a Solana wallet..."
             aria-label="Solana wallet address"
           />
           <input
@@ -471,8 +501,8 @@ export function VouchaDashboard() {
             >
               {screenshotLoading ? "Scanning..." : "Upload Screenshot"}
             </GlassButton>
-            <GlassButton variant="primary" type="submit" disabled={loading || walletInput.trim().length < 32}>
-              {loading ? "Checking..." : "Check Wallet"}
+            <GlassButton variant="primary" type="submit" disabled={loading || walletInput.trim().length < 3}>
+              {loading ? "Investigating..." : "Run Agent"}
             </GlassButton>
           </div>
         </form>
@@ -687,9 +717,28 @@ export function VouchaDashboard() {
           <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--ink)", marginBottom: "8px" }}>
             Ready to check a Solana wallet
           </div>
-          <p style={{ fontSize: "13.5px", color: "var(--ink-secondary)", maxWidth: "46ch", margin: "0 auto" }}>
-            Paste any Solana address above or upload a PnL screenshot to see whether the profits are real and copyable.
+          <p style={{ fontSize: "13.5px", color: "var(--ink-secondary)", maxWidth: "52ch", margin: "0 auto 14px" }}>
+            Ask Voucha in plain English, paste a Solana wallet, or upload a PnL screenshot. Voucha reconciles live CoinGecko data, shows its tool trace, and routes bounded Jupiter quotes or blocks staged PnL.
           </p>
+          <div className="agent-quick-prompts">
+            {[
+              "Audit Naruza with 0.05 SOL",
+              "Check if Oracle Dev is safe to copy",
+              "Inspect Cupsey at 5s speed",
+            ].map((samplePrompt) => (
+              <button
+                key={samplePrompt}
+                type="button"
+                className="agent-prompt-chip"
+                onClick={() => {
+                  setWalletInput(samplePrompt);
+                  void runAudit(samplePrompt, strictSniperFilter ? copyLatencySec : 1);
+                }}
+              >
+                {samplePrompt}
+              </button>
+            ))}
+          </div>
         </section>
       )}
 
@@ -746,6 +795,74 @@ export function VouchaDashboard() {
               </button>
             </div>
           </section>
+
+          {/* Voucha Agent Decision Memo + 5-Step Investigative Tool Trace */}
+          {(payload.agentMemo || (payload.agentTrace && payload.agentTrace.length > 0)) && (
+            <section className="panel agent-trace-panel" style={{ marginBottom: "16px" }}>
+              <div className="panel-heading" style={{ marginBottom: "10px" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                  <span>Agent Reasoning &amp; Action</span>
+                  <span className="agent-pill-tag">
+                    {payload.memoGenerator === "gemini" ? "Grounded AI Memo" : "Deterministic Policy"}
+                  </span>
+                </span>
+                <span className="meta-kv">Data by CoinGecko API</span>
+              </div>
+
+              {payload.agentMemo && (
+                <p className="agent-memo-text">{payload.agentMemo}</p>
+              )}
+
+              {payload.jupiterQuote && audit.copy_trade_gate === "ALLOW" && (
+                <div className="agent-action-strip agent-action-allow">
+                  <div>
+                    <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#4ade80" }}>
+                      Autonomous Action: Bounded Jupiter Route Ready
+                    </div>
+                    <div style={{ fontSize: "12px", color: "var(--ink-body)", marginTop: "2px" }}>
+                      Requested {payload.jupiterQuote.requestedSol} SOL → capped at{" "}
+                      <strong>{payload.jupiterQuote.boundedSol} SOL</strong> →{" "}
+                      <strong>
+                        {payload.jupiterQuote.outAmountUi} {payload.jupiterQuote.outputSymbol}
+                      </strong>{" "}
+                      (slippage ≤ {payload.jupiterQuote.slippageBps} bps · impact {payload.jupiterQuote.priceImpactPct}% · {payload.jupiterQuote.routeCount} route{payload.jupiterQuote.routeCount === 1 ? "" : "s"})
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {audit.copy_trade_gate === "BLOCK" && (
+                <div className="agent-action-strip agent-action-block">
+                  <div style={{ fontSize: "12.5px", fontWeight: 600, color: audit.verdict === "INSUFFICIENT_ACTIVITY" ? "#cbd5e1" : "#f87171" }}>
+                    Autonomous Action: Copy-Trade Blocked (0 SOL risked)
+                  </div>
+                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginTop: "2px" }}>
+                    Refusal anchored to Evidence Merkle Root{" "}
+                    <span className="mono-copy">{audit.evidence_merkle_root.slice(0, 18)}…</span>
+                  </div>
+                </div>
+              )}
+
+              {payload.agentTrace && payload.agentTrace.length > 0 && (
+                <div className="agent-trace-list">
+                  {payload.agentTrace.map((step, idx) => (
+                    <div key={step.id} className="agent-trace-row">
+                      <span className={`agent-trace-dot agent-trace-dot-${step.status}`} />
+                      <div className="agent-trace-content">
+                        <div className="agent-trace-top">
+                          <span className="agent-trace-label">
+                            {idx + 1}. {step.label}
+                          </span>
+                          <code className="agent-trace-tool">{step.tool}</code>
+                        </div>
+                        <div className="agent-trace-detail">{step.detail}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* 4 Simple Metrics with Liquid Glass "?" Tooltips */}
           <section className="kpi-grid">

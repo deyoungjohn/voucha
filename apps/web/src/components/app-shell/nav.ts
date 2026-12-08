@@ -8,11 +8,11 @@ export interface AppNavItem {
 }
 
 export const MAIN_APP_NAV: readonly AppNavItem[] = [
-  { href: "/app", label: "Check Wallet", icon: "terminal" },
-  { href: "/app/leaderboard", label: "Leaderboard", icon: "leaderboard" },
-  { href: "/app/attestations", label: "Proofs & Blinks", icon: "shield" },
-  { href: "/app/copy-gate", label: "Copy-Trade Gate", icon: "bot" },
-  { href: "/app/developers", label: "Developers & MCP", icon: "code" },
+  { href: "/app", label: "Voucha Agent", icon: "bot" },
+  { href: "/app/copy-gate", label: "Copy-Trade Gate", icon: "shield" },
+  { href: "/app/leaderboard", label: "Monitored Wallets", icon: "leaderboard" },
+  { href: "/app/attestations", label: "Onchain Proofs", icon: "terminal" },
+  { href: "/app/developers", label: "MCP & x402 API", icon: "code" },
 ];
 
 export const FOOTER_APP_NAV: readonly AppNavItem[] = [
