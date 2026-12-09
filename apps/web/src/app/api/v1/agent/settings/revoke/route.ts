@@ -1,0 +1,35 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  AGENT_SESSION_COOKIE,
+  getUserAgentDashboardState,
+  setUserDelegationStatus,
+} from "@/lib/agent-settings";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: NextRequest) {
+  const userId = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
+  if (!userId || !userId.startsWith("usr_")) {
+    return NextResponse.json({ error: "No active agent session found." }, { status: 400 });
+  }
+
+  let body: { action?: "pause" | "resume" | "revoke" };
+  try {
+    body = (await request.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  }
+
+  const action = body.action === "pause" || body.action === "resume" ? body.action : "revoke";
+
+  try {
+    await setUserDelegationStatus(userId, action);
+    const state = await getUserAgentDashboardState(userId);
+    return NextResponse.json({ ok: true, action, ...state });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : String(err) },
+      { status: 500 },
+    );
+  }
+}

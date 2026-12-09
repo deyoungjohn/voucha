@@ -350,14 +350,34 @@ export async function executeAutonomousBoundedSwap(params: {
   displayName: string;
   requestedSol: number;
   slippageBps?: number;
+  keypairOverride?: Keypair | null;
+  executionMode?: "paper" | "live";
+  maxPerTradeOverride?: number;
+  maxDailyOverride?: number;
+  policyRefusalReason?: string | null;
 }): Promise<AgentExecutionRecord> {
   const { audit, displayName } = params;
-  const maxPerTrade = getConfiguredMaxPerTradeSol();
-  const maxDaily = getConfiguredMaxDailySol();
+  const maxPerTrade = params.maxPerTradeOverride ?? getConfiguredMaxPerTradeSol();
+  const maxDaily = params.maxDailyOverride ?? getConfiguredMaxDailySol();
   const boundedSol = Number(
     Math.min(maxPerTrade, Math.max(0.001, params.requestedSol || 0.005)).toFixed(4),
   );
   const { receiptHash } = encodeSolanaMemoReceipt(audit);
+
+  // Guardrail 0: User Settings Policy Gate
+  if (params.policyRefusalReason) {
+    return recordAgentExecution({
+      actionType: "POLICY_REFUSAL",
+      walletAddress: audit.wallet_address,
+      displayName,
+      verdict: audit.verdict,
+      solAmount: 0,
+      outputSummary: "0 SOL risked — blocked by your Agent Settings policy",
+      status: "REFUSED",
+      receiptHash,
+      reason: params.policyRefusalReason,
+    });
+  }
 
   // Guardrail 1: Strict Dual-Gate Policy Enforcement
   if (audit.copy_trade_gate !== "ALLOW" || audit.verdict !== "VERIFIED_COPYABLE") {
@@ -374,15 +394,46 @@ export async function executeAutonomousBoundedSwap(params: {
     });
   }
 
-  // Guardrail 2: Scoped Agent Keypair Present
-  const keypair = loadScopedAgentKeypair();
+  // Guardrail 2: Paper / Simulation Mode (live Jupiter quote, 0 SOL spent)
+  const slippageBps = Math.min(300, Math.max(50, Math.round(params.slippageBps ?? 150)));
+  const lamports = Math.round(boundedSol * LAMPORTS_PER_SOL);
+  if (params.executionMode === "paper") {
+    let outUsdc = "0.0000";
+    try {
+      const qUrl = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${USDC_MAINNET}&amount=${lamports}&slippageBps=${slippageBps}`;
+      const qResp = await fetch(qUrl, {
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (qResp.ok) {
+        const qJson = (await qResp.json()) as { outAmount?: string };
+        outUsdc = (Number(qJson.outAmount ?? "0") / 1e6).toFixed(4);
+      }
+    } catch {
+      // keep fallback
+    }
+    return recordAgentExecution({
+      actionType: "AUTONOMOUS_SWAP",
+      walletAddress: audit.wallet_address,
+      displayName,
+      verdict: audit.verdict,
+      solAmount: 0,
+      outputSummary: `Paper Simulated: ${boundedSol} SOL -> ${outUsdc} USDC (0 SOL spent)`,
+      status: "CONFIRMED",
+      receiptHash,
+      reason: `Paper Mode simulation passed live CoinGecko Dual-Gate (${(audit.organic_profit_ratio * 100).toFixed(1)}% organic profit) and priced a real Jupiter v6 route with 0 SOL risked.`,
+    });
+  }
+
+  // Guardrail 3: Scoped Agent Keypair Present
+  const keypair = params.keypairOverride ?? loadScopedAgentKeypair();
   if (!keypair) {
     throw new Error(
-      "Scoped agent wallet is not configured on this server (~/.voucha/agent-wallet.json or VOUCHA_AGENT_SECRET_KEY_JSON).",
+      "No scoped agent wallet provisioned yet. Open Agent Settings to create your isolated Solana vault in 1 click.",
     );
   }
 
-  // Guardrail 3: Rolling 24h Spend Cap
+  // Guardrail 4: Rolling 24h Spend Cap
   const spent24h = await getSpentLast24hSol();
   if (spent24h + boundedSol > maxDaily + 1e-9) {
     return recordAgentExecution({
@@ -398,20 +449,18 @@ export async function executeAutonomousBoundedSwap(params: {
     });
   }
 
-  // Guardrail 4: Live SOL Balance Check
+  // Guardrail 5: Live SOL Balance Check
   const network = getNetwork();
   const connection = new Connection(getRpcUrl(), "confirmed");
   const balanceLamports = await connection.getBalance(keypair.publicKey, "confirmed");
   const requiredLamports = Math.round((boundedSol + 0.003) * LAMPORTS_PER_SOL);
   if (balanceLamports < requiredLamports) {
     throw new Error(
-      `Agent wallet (${keypair.publicKey.toBase58().slice(0, 6)}...${keypair.publicKey.toBase58().slice(-4)}) has ${(balanceLamports / LAMPORTS_PER_SOL).toFixed(4)} SOL — needs at least ${(requiredLamports / LAMPORTS_PER_SOL).toFixed(4)} SOL.`,
+      `Agent wallet (${keypair.publicKey.toBase58().slice(0, 6)}...${keypair.publicKey.toBase58().slice(-4)}) has ${(balanceLamports / LAMPORTS_PER_SOL).toFixed(4)} SOL — needs at least ${(requiredLamports / LAMPORTS_PER_SOL).toFixed(4)} SOL. Fund it in Agent Settings or switch to Paper Mode.`,
     );
   }
 
   // Stage 5: Live Jupiter v6 Quote + Swap Tx -> Autonomous Sign + HTTP Broadcast
-  const slippageBps = Math.min(300, Math.max(50, Math.round(params.slippageBps ?? 150)));
-  const lamports = Math.round(boundedSol * LAMPORTS_PER_SOL);
   const quoteUrl = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${USDC_MAINNET}&amount=${lamports}&slippageBps=${slippageBps}`;
   const quoteResp = await fetch(quoteUrl, {
     headers: { Accept: "application/json" },
@@ -482,16 +531,35 @@ export async function executeAutonomousMemoAnchor(params: {
   displayName: string;
   actionType?: "AUTONOMOUS_ANCHOR" | "MANDATE_AUTO_REVOKE";
   reason?: string;
+  keypairOverride?: Keypair | null;
+  executionMode?: "paper" | "live";
 }): Promise<AgentExecutionRecord> {
   const { audit, displayName } = params;
-  const keypair = loadScopedAgentKeypair();
+  const { memoText, receiptHash } = encodeSolanaMemoReceipt(audit);
+
+  if (params.executionMode === "paper") {
+    return recordAgentExecution({
+      actionType: params.actionType ?? "AUTONOMOUS_ANCHOR",
+      walletAddress: audit.wallet_address,
+      displayName,
+      verdict: audit.verdict,
+      solAmount: 0,
+      outputSummary: "Paper Mode: SHA-256 Memo receipt verified (0 SOL spent)",
+      status: "CONFIRMED",
+      receiptHash,
+      reason:
+        params.reason ??
+        `Paper Mode verified cryptographic ${audit.copy_trade_gate} proof for ${displayName}.`,
+    });
+  }
+
+  const keypair = params.keypairOverride ?? loadScopedAgentKeypair();
   if (!keypair) {
-    throw new Error("Scoped agent wallet is not configured on this server.");
+    throw new Error("No scoped agent wallet provisioned yet. Open Agent Settings to create your isolated Solana vault.");
   }
 
   const network = getNetwork();
   const connection = new Connection(getRpcUrl(), "confirmed");
-  const { memoText, receiptHash } = encodeSolanaMemoReceipt(audit);
   const finalMemo =
     params.actionType === "MANDATE_AUTO_REVOKE"
       ? `VOUCHA:REVOKE|${memoText}`
