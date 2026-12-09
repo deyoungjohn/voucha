@@ -24,6 +24,7 @@ export interface KolRegistryEntry {
  * Clearly labeled as "Publicly attributed" unless independently verified via Bonfida SNS.
  */
 export const KNOWN_KOL_WALLETS: Readonly<Record<string, KolRegistryEntry>> = {
+  "86xCnPeV69n6t3DnyGvkKobf9FdN2H9oiVDdaMpo2MMY": { handle: "toly", snsDomain: "toly.sol" },
   ASVzakePP6GNg9r95d4LPZHJDMXun6L6E4um4pu5ybJk: { handle: "Naruza" },
   DU323DieHUGPmYamp6A4Ai1V4YSYgRi35mGpzJGrjf7k: { handle: "Toxic weast" },
   suqh5sHtr8HyJ7q8scBimULPkPpA557prMG47xCHQfK: { handle: "Cupsey" },
@@ -88,27 +89,33 @@ export async function resolveSolDomainToAddress(
 
   const bareDomain = cleaned.replace(/\.sol$/, "");
   const fetchFn = options.fetchFn ?? fetch;
-  const baseUrl = (
-    options.snsProxyBaseUrl ?? "https://sns-sdk-proxy.bonfida.workers.dev"
-  ).replace(/\/+$/, "");
+  const baseUrls = options.snsProxyBaseUrl
+    ? [options.snsProxyBaseUrl.replace(/\/+$/, "")]
+    : [
+        "https://sdk-proxy.sns.id",
+        "https://sns-sdk-proxy.bonfida.workers.dev",
+      ];
 
-  try {
-    const resp = await fetchFn(
-      `${baseUrl}/resolve/${encodeURIComponent(bareDomain)}`,
-      {
-        method: "GET",
-        headers: { Accept: "application/json" },
-      },
-    );
-    if (!resp.ok) return null;
-    const body = (await resp.json()) as { s?: string; result?: string | null };
-    const pubkey = typeof body.result === "string" ? body.result.trim() : "";
-    if (body.s === "ok" && SOLANA_PUBKEY_RE.test(pubkey)) {
-      await cache.set(cacheKey, pubkey, 86_400);
-      return pubkey;
+  for (const baseUrl of baseUrls) {
+    try {
+      const resp = await fetchFn(
+        `${baseUrl}/resolve/${encodeURIComponent(bareDomain)}`,
+        {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(4_000),
+        },
+      );
+      if (!resp.ok) continue;
+      const body = (await resp.json()) as { s?: string; result?: string | null };
+      const pubkey = typeof body.result === "string" ? body.result.trim() : "";
+      if (body.s === "ok" && SOLANA_PUBKEY_RE.test(pubkey)) {
+        await cache.set(cacheKey, pubkey, 86_400);
+        return pubkey;
+      }
+    } catch {
+      continue;
     }
-  } catch {
-    return null;
   }
   return null;
 }
