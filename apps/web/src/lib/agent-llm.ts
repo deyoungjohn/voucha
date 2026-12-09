@@ -170,6 +170,7 @@ async function callGeminiStructuredJson<T>(params: {
   prompt: string;
   responseSchema: Record<string, unknown>;
   timeoutMs?: number;
+  temperature?: number;
 }): Promise<{ data: T | null; model: string | null }> {
   const apiKey = (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY)?.trim();
   if (apiKey) {
@@ -183,7 +184,7 @@ async function callGeminiStructuredJson<T>(params: {
             body: JSON.stringify({
               contents: [{ parts: [{ text: params.prompt }] }],
               generationConfig: {
-                temperature: 0.15,
+                temperature: params.temperature ?? 0.15,
                 maxOutputTokens: 1200,
                 responseMimeType: "application/json",
                 responseSchema: params.responseSchema,
@@ -237,7 +238,7 @@ async function callGeminiStructuredJson<T>(params: {
           },
           body: JSON.stringify({
             model,
-            temperature: 0.15,
+            temperature: params.temperature ?? 0.15,
             max_tokens: 1000,
             response_format: { type: "json_object" },
             messages: [
@@ -397,6 +398,34 @@ export async function planAgentIntent(params: {
   }
   if (llmPlan?.compare_wallet_address && SOLANA_ADDR_RE.test(llmPlan.compare_wallet_address)) {
     pushUnique(llmPlan.compare_wallet_address.match(SOLANA_ADDR_RE)?.[0]);
+  }
+
+  // Auto-probe Bonfida .sol SNS for bare handles (e.g. "who is toly" -> toly.sol)
+  const bareCandidates = new Set<string>();
+  if (llmPlan?.trader_name) bareCandidates.add(llmPlan.trader_name);
+  if (llmPlan?.compare_trader_name) bareCandidates.add(llmPlan.compare_trader_name);
+  const nameHintMatch = promptText.match(
+    /(?:who\s+is|tell\s+me\s+about|check|audit|lookup|inspect|about)\s+@?([a-z0-9][a-z0-9-_]{1,30})\b/i,
+  );
+  if (nameHintMatch?.[1]) bareCandidates.add(nameHintMatch[1]);
+
+  const STOP_WORDS = new Set([
+    "this", "that", "the", "a", "an", "wallet", "trader", "voucha", "solana",
+    "me", "my", "you", "your", "it", "them", "they", "here", "there", "safe",
+    "real", "fake", "copy", "best", "top", "good", "bad",
+  ]);
+  for (const rawCand of bareCandidates) {
+    if (discoveredWallets.length >= 2) break;
+    const cleanCand = rawCand.trim().toLowerCase().replace(/^@/, "").replace(/\.sol$/i, "");
+    if (
+      cleanCand.length >= 2 &&
+      cleanCand.length <= 30 &&
+      /^[a-z0-9][a-z0-9-_]*$/.test(cleanCand) &&
+      !STOP_WORDS.has(cleanCand)
+    ) {
+      const snsAddr = await resolveSolDomainToAddress(`${cleanCand}.sol`);
+      if (snsAddr) pushUnique(snsAddr);
+    }
   }
 
   let resolvedWallet: string | null = null;
@@ -724,10 +753,10 @@ export async function synthesizeAgentReasoning(params: {
 
   const synthPrompt = [
     "You are Voucha, an autonomous Solana copy-trade veracity agent.",
-    "Directly answer the user's specific question in 2 to 3 crisp, natural sentences using ONLY the verified facts below.",
+    "Write a natural, insightful 2 to 4 sentence answer that directly addresses `user_question` using ONLY the verified facts below.",
     "Tailor your answer to `user_question` and `requested_action`:",
-    "- If `requested_action` is `wallet_profile` (e.g. 'who is naruza'), explain who this tracked Solana trader is based on `trader_profile`, summarize their verified vs reported performance and hold style, and state whether they are safe to copy.",
-    "- If `requested_action` is `compare_wallets` and `comparison_trader` is present, directly compare both traders' real profit, organic share, hold times, and verdicts, and state which one is stronger or safer to copy.",
+    "- If `requested_action` is `wallet_profile` (e.g. 'who is naruza', 'who is toly'), introduce who this Solana wallet is (mentioning its `.sol` domain or public KOL attribution), highlight their biggest real winning tokens from `top_organic_tokens` (and note any stripped transfer-seeded tokens if relevant), characterize their hold style (patient swing trader vs rapid sniper), and give a clear copy-trade recommendation.",
+    "- If `requested_action` is `compare_wallets` and `comparison_trader` is present, directly compare both traders' real profit, organic share, hold times, and verdicts, and state clearly which trader is stronger or safer to copy.",
     "- If `requested_action` is `explain_tokens`, name the actual tokens from `top_transferred_tokens` or `top_organic_tokens` with their exact formatted dollar values.",
     "- If `requested_action` is `deep_dive_flags` or `simulate_policy`, directly explain the flags or how the copy speed / SOL size affects eligibility.",
     "STRICT FORMATTING RULES:",
@@ -744,6 +773,7 @@ export async function synthesizeAgentReasoning(params: {
     prompt: synthPrompt,
     responseSchema: reasoningSchema,
     timeoutMs: 12_000,
+    temperature: 0.35,
   });
 
   const cleanSummary =
@@ -775,5 +805,69 @@ export async function synthesizeAgentReasoning(params: {
     logicSteps: baselineSteps,
     suggestedFollowups: followups,
     reasoningModel: model ?? "grounded-fallback",
+  };
+}
+
+/**
+ * Handles conversational questions or unresolved trader names without returning a blunt 400 error.
+ */
+export async function answerGeneralAgentQuestion(params: {
+  prompt: string;
+  kolRegistryCount: number;
+}): Promise<{
+  answer: string;
+  suggestedFollowups: string[];
+  model: string;
+}> {
+  const schema = {
+    type: "OBJECT",
+    properties: {
+      answer: { type: "STRING" },
+      suggested_followups: {
+        type: "ARRAY",
+        items: { type: "STRING" },
+      },
+    },
+    required: ["answer", "suggested_followups"],
+  };
+
+  const llmPrompt = [
+    "You are Voucha, an autonomous Solana smart-money veracity and copy-trade agent powered by CoinGecko API.",
+    `You currently index ${params.kolRegistryCount} attributed Solana KOL wallets plus live Bonfida .sol SNS domain resolution, Solana DEX realized PnL + transfer provenance auditing, bounded Jupiter swap routing (capped at 0.05 SOL), screenshot PnL verification, and 24/7 Telegram watchlist alerts (@thevouchabot).`,
+    "The user sent a message that did not match a tracked Solana wallet address or .sol domain.",
+    "Answer their question naturally and helpfully in 2 to 3 concise sentences:",
+    "- If they asked about a specific person or handle (e.g. 'who is X'), answer briefly if they are a well-known Solana/crypto figure while clearly stating that you didn't find a linked Solana wallet for them in your registry or on .sol SNS, and invite them to paste a wallet address or .sol domain to audit.",
+    "- If they asked what you do, how Voucha works, or said hello, explain concisely what you can check and act on.",
+    "- Never fabricate wallet addresses or fake PnL numbers.",
+    "- Provide 3 short clickable follow-up prompts (under 50 chars each) using real examples like Naruza, toly.sol, Cupsey, or Toxic weast.",
+    `User message: ${params.prompt}`,
+  ].join("\n");
+
+  const { data, model } = await callGeminiStructuredJson<{
+    answer?: string;
+    suggested_followups?: string[];
+  }>({
+    prompt: llmPrompt,
+    responseSchema: schema,
+    timeoutMs: 10_000,
+    temperature: 0.35,
+  });
+
+  const fallbackAnswer =
+    `I couldn't match a Solana wallet address or .sol domain for "${params.prompt.slice(0, 60)}" across my ${params.kolRegistryCount} tracked KOL wallets and Bonfida SNS. Paste any Solana address, .sol domain (like toly.sol), or trader name (like Naruza, Cupsey, or Toxic weast) and I'll audit their real DEX profit and copyability live via CoinGecko API.`;
+
+  const followups =
+    Array.isArray(data?.suggested_followups) && data.suggested_followups.length >= 2
+      ? data.suggested_followups.slice(0, 3).map((s) => s.trim()).filter(Boolean)
+      : [
+          "Who is Naruza?",
+          "Audit toly.sol",
+          "Compare Naruza with Toxic weast",
+        ];
+
+  return {
+    answer: data?.answer?.trim() || fallbackAnswer,
+    suggestedFollowups: followups,
+    model: model ?? "grounded-fallback",
   };
 }
