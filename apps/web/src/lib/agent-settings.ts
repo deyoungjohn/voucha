@@ -22,6 +22,46 @@ import {
 } from "./agent-wallet";
 
 export const AGENT_SESSION_COOKIE = "voucha_agent_uid";
+export const BETA_MAX_SOL_ALLOWANCE = 1.0;
+
+let cachedSolPrice: { usd: number; fetchedAt: number } | null = null;
+
+export async function getLiveSolUsdPrice(): Promise<number> {
+  const now = Date.now();
+  if (cachedSolPrice && now - cachedSolPrice.fetchedAt < 60_000) {
+    return cachedSolPrice.usd;
+  }
+  try {
+    const apiKey = process.env.COINGECKO_API_KEY?.trim();
+    const base = apiKey
+      ? "https://pro-api.coingecko.com/api/v3"
+      : "https://api.coingecko.com/api/v3";
+    const headers: Record<string, string> = apiKey ? { "x-cg-pro-api-key": apiKey } : {};
+    const res = await fetch(`${base}/simple/price?ids=solana&vs_currencies=usd`, {
+      headers,
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      const json = (await res.json()) as { solana?: { usd?: number } };
+      const usd = Number(json?.solana?.usd);
+      if (Number.isFinite(usd) && usd > 1) {
+        cachedSolPrice = { usd: Number(usd.toFixed(2)), fetchedAt: now };
+        return cachedSolPrice.usd;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return cachedSolPrice?.usd ?? 180;
+}
+
+export function hasConnectedPersistentIdentity(settings: AgentUserSettings): boolean {
+  const hasPrivy =
+    settings.walletProvider === "privy_tee" && Boolean(settings.agentPublicKey);
+  const hasTelegram = Boolean(settings.notifications?.telegramLinked);
+  return hasPrivy || hasTelegram;
+}
 
 export type AgentPresetId = "conservative" | "balanced" | "custom";
 export type AgentExecutionMode = "paper" | "live";
@@ -274,9 +314,7 @@ export async function getUserAgentSettings(userId: string): Promise<AgentUserSet
     }
     return existing;
   }
-  const created = createDefaultAgentSettings(userId);
-  await saveUserAgentSettings(created);
-  return created;
+  return createDefaultAgentSettings(userId);
 }
 
 export async function saveUserAgentSettings(settings: AgentUserSettings): Promise<AgentUserSettings> {
@@ -445,12 +483,12 @@ export async function updateUserAgentSettings(
     const g = patch.guardrails;
     const perTrade =
       typeof g.maxPerTradeSol === "number" && Number.isFinite(g.maxPerTradeSol)
-        ? Math.min(0.1, Math.max(0.005, Number(g.maxPerTradeSol.toFixed(4))))
+        ? Math.min(BETA_MAX_SOL_ALLOWANCE, Math.max(0.01, Number(g.maxPerTradeSol.toFixed(2))))
         : nextGuardrails.maxPerTradeSol;
     const daily =
       typeof g.maxDailySol === "number" && Number.isFinite(g.maxDailySol)
-        ? Math.min(0.25, Math.max(perTrade, Number(g.maxDailySol.toFixed(4))))
-        : Math.max(perTrade, nextGuardrails.maxDailySol);
+        ? Math.min(BETA_MAX_SOL_ALLOWANCE, Math.max(perTrade, Number(g.maxDailySol.toFixed(2))))
+        : Math.min(BETA_MAX_SOL_ALLOWANCE, Math.max(perTrade, nextGuardrails.maxDailySol));
     const slippage =
       typeof g.maxSlippageBps === "number" && Number.isFinite(g.maxSlippageBps)
         ? Math.min(500, Math.max(25, Math.round(g.maxSlippageBps)))
@@ -756,11 +794,12 @@ export function getPrivyIntegrationStatus(): {
 }
 
 export async function getUserAgentDashboardState(userId: string) {
-  const [settings, spentLast24hSol, mandates, executions] = await Promise.all([
+  const [settings, spentLast24hSol, mandates, executions, solUsdPrice] = await Promise.all([
     getUserAgentSettings(userId),
     getSpentLast24hSol(),
     listAgentMandates(),
     listAgentExecutions(30),
+    getLiveSolUsdPrice(),
   ]);
 
   const effectiveSigner = await getEffectiveSignerForUser(userId);
@@ -783,6 +822,9 @@ export async function getUserAgentDashboardState(userId: string) {
   const maxDailySol = settings.guardrails.maxDailySol || AGENT_HARD_MAX_DAILY_SOL;
 
   return {
+    authenticated: hasConnectedPersistentIdentity(settings),
+    solUsdPrice,
+    betaMaxSolAllowance: BETA_MAX_SOL_ALLOWANCE,
     settings,
     wallet: {
       configured: Boolean(publicKey),

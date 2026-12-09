@@ -17,6 +17,7 @@ export interface GlassSelectProps {
   onValueChange: (value: string) => void;
   placeholder?: string;
   ariaLabel?: string;
+  disabled?: boolean;
 }
 
 export function GlassSelect({
@@ -26,11 +27,17 @@ export function GlassSelect({
   onValueChange,
   placeholder = "Select...",
   ariaLabel,
+  disabled = false,
 }: GlassSelectProps) {
   const popup = useGlassPopup({ matchWidth: true });
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [vertical, setVertical] = useState<"down" | "up">("down");
+  const [horizontal, setHorizontal] = useState<"left" | "right">("left");
+  const [maxListHeight, setMaxListHeight] = useState<number>(320);
+
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const listId = useId();
 
@@ -44,8 +51,40 @@ export function GlassSelect({
     }, 220);
   };
 
+  /**
+   * Measure trigger button position in the viewport BEFORE opening/morphing
+   * so the menu flips upward when near the bottom and stays inside horizontal bounds.
+   */
+  const computePlacement = () => {
+    if (typeof window === "undefined" || !triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const viewportH = window.innerHeight;
+    const viewportW = window.innerWidth;
+    const margin = 16;
+    const estimatedHeight = Math.min(340, options.length * 42 + 24);
+    const spaceBelow = viewportH - rect.bottom - margin;
+    const spaceAbove = rect.top - margin;
+
+    if (spaceBelow < estimatedHeight && spaceAbove > spaceBelow) {
+      setVertical("up");
+      setMaxListHeight(Math.max(140, Math.min(340, Math.floor(spaceAbove - 16))));
+    } else {
+      setVertical("down");
+      setMaxListHeight(Math.max(140, Math.min(340, Math.floor(spaceBelow - 16))));
+    }
+
+    const estimatedWidth = Math.max(rect.width, 260);
+    if (rect.left + estimatedWidth > viewportW - margin && rect.right - estimatedWidth >= margin) {
+      setHorizontal("right");
+    } else {
+      setHorizontal("left");
+    }
+  };
+
   const openMenu = () => {
+    if (disabled) return;
     if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    computePlacement();
     setClosing(false);
     setOpen(true);
   };
@@ -60,11 +99,16 @@ export function GlassSelect({
         closeMenu();
       }
     };
+    const onReposition = () => computePlacement();
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("resize", onReposition);
+    window.addEventListener("scroll", onReposition, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("resize", onReposition);
+      window.removeEventListener("scroll", onReposition, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, closing]);
@@ -75,7 +119,9 @@ export function GlassSelect({
     <div ref={wrapRef} className="lg-select-wrap">
       {label && <span className="lg-select-label">{label}</span>}
       <button
+        ref={triggerRef}
         type="button"
+        disabled={disabled}
         data-glass-host=""
         aria-haspopup="listbox"
         aria-expanded={open && !closing}
@@ -111,12 +157,15 @@ export function GlassSelect({
           role="listbox"
           data-glass-popup=""
           data-glass-skip=""
+          data-side={vertical === "up" ? "top" : "bottom"}
           data-open={closing ? undefined : ""}
           data-ending-style={closing ? "" : undefined}
-          className="lg-select-menu"
+          className={`lg-select-menu ${
+            vertical === "up" ? "lg-select-menu-up" : "lg-select-menu-down"
+          } ${horizontal === "right" ? "lg-select-menu-align-right" : "lg-select-menu-align-left"}`}
         >
           <GlassPopupSurface popup={popup} />
-          <div className="lg-select-list">
+          <div className="lg-select-list" style={{ maxHeight: `${maxListHeight}px` }}>
             {options.map((opt, idx) => {
               const selected = opt.value === value;
               return (

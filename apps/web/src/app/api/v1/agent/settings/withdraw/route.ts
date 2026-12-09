@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   AGENT_SESSION_COOKIE,
   getUserAgentDashboardState,
+  getUserAgentSettings,
+  hasConnectedPersistentIdentity,
   withdrawFromUserVault,
 } from "@/lib/agent-settings";
 
@@ -10,7 +12,18 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   const userId = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
   if (!userId || !userId.startsWith("usr_")) {
-    return NextResponse.json({ error: "No active agent session found." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Sign in with Email / Passkey or connect @thevouchabot on Telegram first." },
+      { status: 401 },
+    );
+  }
+
+  const currentSettings = await getUserAgentSettings(userId);
+  if (!hasConnectedPersistentIdentity(currentSettings)) {
+    return NextResponse.json(
+      { error: "Sign in with Email / Passkey or connect @thevouchabot on Telegram first." },
+      { status: 401 },
+    );
   }
 
   let body: { destinationAddress?: string };

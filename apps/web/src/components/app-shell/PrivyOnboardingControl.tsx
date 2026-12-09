@@ -224,11 +224,25 @@ function PrivyInnerControl({
 export function PrivyOnboardingControl({
   onSynced,
   onBanner,
+  showUnavailableHint = false,
 }: {
   onSynced: () => Promise<void>;
   onBanner: (banner: { kind: "ok" | "err"; text: string }) => void;
+  showUnavailableHint?: boolean;
 }) {
   const available = usePrivyAvailable();
-  if (!available) return null;
+  if (!available) {
+    if (!showUnavailableHint) return null;
+    return (
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        <GlassButton variant="primary" size="sm" disabled>
+          Sign In with Email / Passkey
+        </GlassButton>
+        <span style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
+          Requires NEXT_PUBLIC_PRIVY_APP_ID on server
+        </span>
+      </div>
+    );
+  }
   return <PrivyInnerControl onSynced={onSynced} onBanner={onBanner} />;
 }

@@ -3,6 +3,8 @@ import {
   AGENT_SESSION_COOKIE,
   createNewSessionUserId,
   getUserAgentDashboardState,
+  getUserAgentSettings,
+  hasConnectedPersistentIdentity,
   provisionUserSessionVault,
   type AgentExecutionMode,
   type AgentPresetId,
@@ -15,6 +17,17 @@ export async function POST(request: NextRequest) {
   const existing = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
   const isNew = !(existing && existing.startsWith("usr_") && existing.length >= 16);
   const userId = isNew ? createNewSessionUserId() : existing;
+
+  const currentSettings = await getUserAgentSettings(userId);
+  if (!hasConnectedPersistentIdentity(currentSettings)) {
+    return NextResponse.json(
+      {
+        error:
+          "Sign in with Email / Passkey or connect @thevouchabot on Telegram first before activating your agent.",
+      },
+      { status: 401 },
+    );
+  }
 
   let body: {
     walletProvider?: AgentWalletProviderKind;

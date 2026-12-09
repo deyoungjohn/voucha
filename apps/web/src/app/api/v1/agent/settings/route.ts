@@ -76,6 +76,23 @@ export async function PATCH(request: NextRequest) {
   }
 
   try {
+    const currentState = await getUserAgentDashboardState(userId);
+    const hasPrivy =
+      currentState.settings.walletProvider === "privy_tee" &&
+      Boolean(currentState.settings.agentPublicKey);
+    const hasTelegram = Boolean(currentState.settings.notifications.telegramLinked);
+    const isLinkingTelegramNow = body.notifications?.telegramLinked === true;
+
+    if (!hasPrivy && !hasTelegram && !isLinkingTelegramNow) {
+      return NextResponse.json(
+        {
+          error:
+            "Sign in with Email/Passkey or connect @thevouchabot on Telegram first to save persistent settings.",
+        },
+        { status: 401 },
+      );
+    }
+
     await updateUserAgentSettings(userId, body);
     const state = await getUserAgentDashboardState(userId);
     const res = NextResponse.json({ ok: true, ...state });
