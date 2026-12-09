@@ -10,8 +10,8 @@ export const metadata: Metadata = {
     "Audit Solana wallet PnL provenance, verify screenshots, inspect onchain attestations, and gate copy-trade bots.",
 };
 
-export default function AppSectionLayout({ children }: { children: React.ReactNode }) {
-  const cookieStore = cookies();
+export default async function AppSectionLayout({ children }: { children: React.ReactNode }) {
+  const cookieStore = await cookies();
   const initialCollapsed = cookieStore.get(SIDEBAR_COOKIE)?.value === "collapsed";
   const privyAppId = process.env.NEXT_PUBLIC_PRIVY_APP_ID?.trim() || "";
 

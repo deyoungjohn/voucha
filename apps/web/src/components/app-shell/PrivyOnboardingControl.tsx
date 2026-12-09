@@ -4,9 +4,12 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   useDelegatedActions,
   usePrivy,
-  useSolanaWallets,
   type WalletWithMetadata,
 } from "@privy-io/react-auth";
+import {
+  useCreateWallet as useCreateSolanaWallet,
+  useWallets as useSolanaWallets,
+} from "@privy-io/react-auth/solana";
 import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { usePrivyAvailable } from "@/components/PrivyClientProvider";
 
@@ -23,12 +26,15 @@ function PrivyInnerControl({
   onBanner: (banner: { kind: "ok" | "err"; text: string }) => void;
 }) {
   const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
-  const { ready: solReady, wallets: solWallets, createWallet } = useSolanaWallets();
+  const { ready: solReady, wallets: solWallets } = useSolanaWallets();
+  const { createWallet } = useCreateSolanaWallet();
   const { delegateWallet, revokeWallets } = useDelegatedActions();
   const [busy, setBusy] = useState<string | null>(null);
   const lastSyncedAddr = useRef<string | null>(null);
 
-  const embeddedSolWallet = solWallets.find((w) => w.walletClientType === "privy") ?? solWallets[0];
+  const embeddedSolWallet =
+    solWallets.find((w) => w.standardWallet?.name?.toLowerCase().includes("privy")) ??
+    solWallets[0];
   const isDelegated = Boolean(
     user?.linkedAccounts?.find(
       (account): account is WalletWithMetadata =>
@@ -75,7 +81,7 @@ function PrivyInnerControl({
     void (async () => {
       try {
         const created = await createWallet();
-        if (!cancelled && created?.address) {
+        if (!cancelled && created?.wallet?.address) {
           await postPrivyAction("link");
           await onSynced();
         }

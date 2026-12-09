@@ -19,9 +19,10 @@ export async function OPTIONS() {
 
 export async function GET(
   request: NextRequest,
-  context: { params: { wallet: string } },
+  context: { params: Promise<{ wallet: string }> },
 ) {
-  const wallet = context.params.wallet?.trim();
+  const { wallet: paramWallet } = await context.params;
+  const wallet = paramWallet?.trim();
   if (!wallet) {
     return NextResponse.json(
       { error: "Missing wallet parameter." },
@@ -50,9 +51,10 @@ export async function GET(
 
 export async function POST(
   request: NextRequest,
-  context: { params: { wallet: string } },
+  context: { params: Promise<{ wallet: string }> },
 ) {
-  const wallet = context.params.wallet?.trim();
+  const { wallet: paramWallet } = await context.params;
+  const wallet = paramWallet?.trim();
   if (!wallet) {
     return NextResponse.json(
       { error: "Missing wallet parameter." },

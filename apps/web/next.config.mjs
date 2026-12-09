@@ -1,8 +1,21 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ["@voucha/core", "@voucha/mcp", "@voucha/solana"],
+  webpack(config) {
+    config.resolve = config.resolve || {};
+    config.resolve.modules = [
+      ...(config.resolve.modules || ["node_modules"]),
+      path.join(__dirname, "node_modules"),
+    ];
+    return config;
+  },
   async headers() {
     return [
       {
