@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSolanaIdentity } from "@voucha/core";
+import { resolveSolanaIdentity, resolveWalletOrDomain } from "@voucha/core";
 import {
   createSolanaOnchainX402Verifier,
   deriveVouchaVerdictPda,
@@ -15,7 +15,8 @@ export async function GET(
   request: NextRequest,
   context: { params: { wallet: string } },
 ) {
-  const wallet = context.params.wallet?.trim();
+  const rawWallet = context.params.wallet?.trim() ?? "";
+  const wallet = (await resolveWalletOrDomain(rawWallet)) ?? rawWallet;
   if (!wallet || wallet.length < 32 || wallet.length > 64) {
     return NextResponse.json({ error: "Invalid Solana wallet address." }, { status: 400 });
   }
