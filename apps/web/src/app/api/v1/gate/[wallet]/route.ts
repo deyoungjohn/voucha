@@ -11,8 +11,7 @@ import {
 } from "@voucha/solana";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { resolveWalletAudit } from "@/lib/showcase";
-
-const consumedGateSignatures = new Set<string>();
+import { getX402RpcUrl, x402ReplayStore } from "@/lib/x402-replay-store";
 
 export async function GET(
   request: NextRequest,
@@ -50,12 +49,9 @@ export async function GET(
   }
 
   const network: SolanaX402Network = isMainnetMode ? "solana-mainnet" : "solana-devnet";
-  const onchainVerifier =
-    x402Enabled && isMainnetMode
-      ? createSolanaOnchainX402Verifier(
-          process.env.SOLANA_RPC_URL ?? "https://api.mainnet-beta.solana.com",
-        )
-      : undefined;
+  const onchainVerifier = x402Enabled
+    ? createSolanaOnchainX402Verifier(getX402RpcUrl(network))
+    : undefined;
 
   const paymentCheck = await verifyX402Payment({
     paymentHeader: request.headers.get("x-payment"),
@@ -75,7 +71,7 @@ export async function GET(
           : request.nextUrl.origin);
       return `${base}${request.nextUrl.pathname}${request.nextUrl.search}`;
     })(),
-    consumedSignatures: consumedGateSignatures,
+    replayStore: x402ReplayStore,
     onchainVerifier,
   });
 

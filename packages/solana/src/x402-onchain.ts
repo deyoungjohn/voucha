@@ -15,6 +15,7 @@ export const SPL_TOKEN_PROGRAM_ID = new PublicKey(
 export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey(
   "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
 );
+export const DEFAULT_X402_MAX_TX_AGE_SEC = 300;
 
 export function deriveAssociatedTokenAddress(owner: PublicKey, mint: PublicKey): PublicKey {
   const [ata] = PublicKey.findProgramAddressSync(
@@ -84,6 +85,23 @@ export interface TokenBalanceEntry {
   };
 }
 
+export interface ParsedX402TransactionLike {
+  blockTime?: number | null;
+  meta?: {
+    err?: unknown;
+    preTokenBalances?: TokenBalanceEntry[] | null;
+    postTokenBalances?: TokenBalanceEntry[] | null;
+  } | null;
+  transaction?: {
+    message?: {
+      accountKeys?: Array<{
+        signer?: boolean;
+        pubkey: PublicKey | string;
+      }>;
+    };
+  };
+}
+
 /**
  * Pure helper that computes the net atomic SPL token delta received by `payToOwner`
  * for `mint` between preTokenBalances and postTokenBalances.
@@ -116,11 +134,59 @@ export function computeRecipientSplDelta(params: {
 }
 
 /**
- * Creates a real Solana RPC onchain verifier for x402 USDC payments.
- * Confirms the transaction succeeded and that `payTo` received >= `requiredAtomic`
- * of the expected USDC mint.
+ * Pure verification of a fetched Solana parsed transaction for x402 payment:
+ * 1. Transaction succeeded onchain (`meta.err == null`)
+ * 2. Transaction `blockTime` is present and within `maxTxAgeSec` (default 300s)
+ * 3. `payment.payload.payer` is an actual signer of the transaction
+ * 4. `payment.payload.payTo` received `>= requiredAtomic` of `payment.payload.mint`
  */
-export function createSolanaOnchainX402Verifier(rpcUrl: string): OnchainPaymentVerifier {
+export function verifyParsedX402Transaction(params: {
+  tx: ParsedX402TransactionLike | null | undefined;
+  payment: X402PaymentHeaderPayload;
+  requiredAtomic: bigint;
+  nowSec?: number;
+  maxTxAgeSec?: number;
+}): boolean {
+  const { tx, payment, requiredAtomic } = params;
+  if (!tx || tx.meta?.err) return false;
+
+  const maxAge = params.maxTxAgeSec ?? DEFAULT_X402_MAX_TX_AGE_SEC;
+  const nowSec = params.nowSec ?? Date.now() / 1000;
+  if (
+    typeof tx.blockTime !== "number" ||
+    !Number.isFinite(tx.blockTime) ||
+    Math.abs(nowSec - tx.blockTime) > maxAge
+  ) {
+    return false;
+  }
+
+  const accountKeys = tx.transaction?.message?.accountKeys ?? [];
+  const signers = accountKeys
+    .filter((k) => Boolean(k.signer))
+    .map((k) => (typeof k.pubkey === "string" ? k.pubkey : k.pubkey.toBase58()));
+  const expectedPayer = payment.payload.payer?.trim();
+  if (!expectedPayer || !signers.includes(expectedPayer)) {
+    return false;
+  }
+
+  const delta = computeRecipientSplDelta({
+    preTokenBalances: tx.meta?.preTokenBalances ?? null,
+    postTokenBalances: tx.meta?.postTokenBalances ?? null,
+    payToOwner: payment.payload.payTo,
+    mint: payment.payload.mint,
+  });
+  return delta >= requiredAtomic;
+}
+
+/**
+ * Creates a real Solana RPC onchain verifier for x402 USDC payments.
+ * Confirms the transaction succeeded, is recent (`<= 300s`), was signed by `payer`,
+ * and delivered `>= requiredAtomic` of the expected USDC mint to `payTo`.
+ */
+export function createSolanaOnchainX402Verifier(
+  rpcUrl: string,
+  options?: { maxTxAgeSec?: number },
+): OnchainPaymentVerifier {
   const connection = new Connection(rpcUrl, "confirmed");
 
   return async (
@@ -137,14 +203,12 @@ export function createSolanaOnchainX402Verifier(rpcUrl: string): OnchainPaymentV
           maxSupportedTransactionVersion: 0,
         });
         if (tx) {
-          if (tx.meta?.err) return false;
-          const delta = computeRecipientSplDelta({
-            preTokenBalances: tx.meta?.preTokenBalances as TokenBalanceEntry[] | null,
-            postTokenBalances: tx.meta?.postTokenBalances as TokenBalanceEntry[] | null,
-            payToOwner: payment.payload.payTo,
-            mint: payment.payload.mint,
+          return verifyParsedX402Transaction({
+            tx: tx as unknown as ParsedX402TransactionLike,
+            payment,
+            requiredAtomic,
+            maxTxAgeSec: options?.maxTxAgeSec,
           });
-          return delta >= requiredAtomic;
         }
       } catch {
         // retry transient RPC lag
@@ -254,7 +318,5 @@ export async function sendSplUsdcPayment(params: {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
   }
 
-  throw new Error(
-    `Timed out waiting for confirmation of ${signature}. Check: https://explorer.solana.com/tx/${signature}`,
-  );
+  throw new Error(`Timed out waiting for Solana USDC confirmation (sig: ${signature})`);
 }

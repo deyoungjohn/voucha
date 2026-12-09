@@ -10,8 +10,8 @@ async function main() {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      ...(process.env.TELEGRAM_WEBHOOK_SECRET
-        ? { "x-voucha-internal-secret": process.env.TELEGRAM_WEBHOOK_SECRET }
+      ...((process.env.VOUCHA_INTERNAL_SECRET || process.env.TELEGRAM_WEBHOOK_SECRET)
+        ? { "x-voucha-internal-secret": (process.env.VOUCHA_INTERNAL_SECRET || process.env.TELEGRAM_WEBHOOK_SECRET) }
         : {}),
     },
     signal: AbortSignal.timeout(120_000),

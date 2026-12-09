@@ -5,6 +5,7 @@ import {
 } from "@/lib/kol-registry";
 import { formatGroundedForensicReport } from "@voucha/mcp";
 import {
+  createSolanaOnchainX402Verifier,
   deriveVouchaVerdictPda,
   encodeSolanaMemoReceipt,
   verifyX402Payment,
@@ -12,8 +13,7 @@ import {
 } from "@voucha/solana";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { resolveWalletAudit } from "@/lib/showcase";
-
-const consumedX402Signatures = new Set<string>();
+import { getX402RpcUrl, x402ReplayStore } from "@/lib/x402-replay-store";
 
 export async function GET(
   request: NextRequest,
@@ -34,6 +34,10 @@ export async function GET(
     process.env.X402_PAY_TO_ADDRESS ?? "VouchaTreasury111111111111111111111111111111";
   const priceUsdc = Number(process.env.X402_PRICE_USDC ?? "0.01");
 
+  const onchainVerifier = x402Enabled
+    ? createSolanaOnchainX402Verifier(getX402RpcUrl(x402Network))
+    : undefined;
+
   const paymentCheck = await verifyX402Payment({
     paymentHeader: request.headers.get("x-payment"),
     config: {
@@ -43,7 +47,8 @@ export async function GET(
       network: x402Network,
     },
     resourceUrl: request.url,
-    consumedSignatures: consumedX402Signatures,
+    replayStore: x402ReplayStore,
+    onchainVerifier,
   });
 
   if (!paymentCheck.allowed) {

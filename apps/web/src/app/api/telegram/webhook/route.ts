@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   resolveSolDomainToAddress,
@@ -538,11 +539,17 @@ export async function POST(request: NextRequest) {
   }
 
   const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
-  if (expectedSecret) {
-    const receivedSecret = request.headers.get("x-telegram-bot-api-secret-token");
-    if (receivedSecret !== expectedSecret) {
-      return NextResponse.json({ error: "Unauthorized webhook request." }, { status: 401 });
-    }
+  if (!expectedSecret) {
+    return NextResponse.json(
+      { error: "TELEGRAM_WEBHOOK_SECRET is not configured." },
+      { status: 503 },
+    );
+  }
+  const receivedSecret = request.headers.get("x-telegram-bot-api-secret-token")?.trim() ?? "";
+  const a = Buffer.from(receivedSecret, "utf8");
+  const b = Buffer.from(expectedSecret, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return NextResponse.json({ error: "Unauthorized webhook request." }, { status: 401 });
   }
 
   let update: TelegramUpdate;
