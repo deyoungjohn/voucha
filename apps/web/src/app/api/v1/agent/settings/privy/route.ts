@@ -1,24 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AGENT_SESSION_COOKIE,
-  createNewSessionUserId,
   getUserAgentDashboardState,
   getUserAgentSettings,
   saveUserAgentSettings,
 } from "@/lib/agent-settings";
 import { recordAgentExecution } from "@/lib/agent-wallet";
+import {
+  fetchAuthoritativePrivyAccount,
+  verifyPrivyAccessToken,
+} from "@/lib/privy-server";
+import {
+  attachSignedSessionCookie,
+  createNewSessionUserId,
+  getVerifiedSessionUserId,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest) {
-  const existing = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
-  const isNew = !(existing && existing.startsWith("usr_") && existing.length >= 16);
-  const userId = isNew ? createNewSessionUserId() : existing;
+function extractPrivyToken(request: NextRequest): string | null {
+  const authHeader = request.headers.get("authorization");
+  if (authHeader?.startsWith("Bearer ")) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookieToken = request.cookies.get("privy-token")?.value?.trim();
+  return cookieToken || null;
+}
 
+export async function POST(request: NextRequest) {
   let body: {
-    privyWalletAddress?: string | null;
-    privyEmail?: string | null;
-    delegated?: boolean;
     action?: "link" | "delegate" | "revoke" | "disconnect";
   };
 
@@ -28,17 +38,54 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
+  const action = body.action ?? "link";
+
+  // Disconnect only requires a verified Voucha session cookie (since Privy client already logged out)
+  if (action === "disconnect") {
+    const existingUserId = getVerifiedSessionUserId(request);
+    if (!existingUserId) {
+      return NextResponse.json({ error: "Valid signed session required." }, { status: 401 });
+    }
+    const current = await getUserAgentSettings(existingUserId);
+    await saveUserAgentSettings({
+      ...current,
+      walletProvider: "session_vault",
+      delegationStatus: current.agentPublicKey ? "PAUSED" : "NOT_CONFIGURED",
+    });
+    const state = await getUserAgentDashboardState(existingUserId);
+    return NextResponse.json({ ok: true, ...state });
+  }
+
+  // All link/delegate/revoke mutations MUST present a cryptographically verified Privy access token
+  const rawToken = extractPrivyToken(request);
+  if (!rawToken) {
+    return NextResponse.json(
+      { error: "Missing Privy access token. Sign in with Privy first." },
+      { status: 401 },
+    );
+  }
+
+  let authoritative: { userId: string; solanaWalletAddress: string | null; delegated: boolean };
+  try {
+    const claims = await verifyPrivyAccessToken(rawToken);
+    authoritative = await fetchAuthoritativePrivyAccount(claims.userId);
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Invalid Privy authentication token." },
+      { status: 401 },
+    );
+  }
+
+  const existingUserId = getVerifiedSessionUserId(request);
+  const isNew = !existingUserId;
+  const userId = existingUserId ?? createNewSessionUserId();
+
   try {
     const current = await getUserAgentSettings(userId);
-    const action = body.action ?? "link";
+    const walletAddr = authoritative.solanaWalletAddress;
+    const isDelegated = authoritative.delegated;
 
-    if (action === "disconnect") {
-      await saveUserAgentSettings({
-        ...current,
-        walletProvider: "session_vault",
-        delegationStatus: current.agentPublicKey ? "PAUSED" : "NOT_CONFIGURED",
-      });
-    } else if (action === "revoke") {
+    if (action === "revoke") {
       await saveUserAgentSettings({
         ...current,
         delegationStatus: "REVOKED",
@@ -46,7 +93,7 @@ export async function POST(request: NextRequest) {
       });
       await recordAgentExecution({
         actionType: "MANDATE_AUTO_REVOKE",
-        walletAddress: body.privyWalletAddress ?? current.agentPublicKey ?? "privy-wallet",
+        walletAddress: walletAddr ?? current.agentPublicKey ?? "privy-wallet",
         displayName: "Privy TEE Delegation Revoked",
         verdict: "STAGED_PNL_REFUSE",
         solAmount: 0,
@@ -55,8 +102,12 @@ export async function POST(request: NextRequest) {
         reason: "User revoked Privy TEE wallet delegation from Agent Settings.",
       });
     } else {
-      const walletAddr = body.privyWalletAddress?.trim() || null;
-      const isDelegated = Boolean(body.delegated);
+      if (!walletAddr) {
+        return NextResponse.json(
+          { error: "No Solana wallet linked on your verified Privy account yet." },
+          { status: 400 },
+        );
+      }
       const expiresAtIso = new Date(
         Date.now() + current.guardrails.sessionExpiryHours * 3600 * 1000,
       ).toISOString();
@@ -66,8 +117,8 @@ export async function POST(request: NextRequest) {
         onboardingCompleted: true,
         onboardingStep: 4,
         walletProvider: "privy_tee",
-        connectedOwnerWallet: walletAddr ?? current.connectedOwnerWallet,
-        agentPublicKey: walletAddr ?? current.agentPublicKey,
+        connectedOwnerWallet: walletAddr,
+        agentPublicKey: walletAddr,
         delegationStatus: isDelegated || walletAddr ? "ACTIVE" : current.delegationStatus,
         guardrails: {
           ...current.guardrails,
@@ -75,7 +126,7 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      if (walletAddr && (action === "delegate" || current.agentPublicKey !== walletAddr)) {
+      if (action === "delegate" || current.agentPublicKey !== walletAddr) {
         await recordAgentExecution({
           actionType: "AUTONOMOUS_ANCHOR",
           walletAddress: walletAddr,
@@ -84,27 +135,18 @@ export async function POST(request: NextRequest) {
           solAmount: 0,
           outputSummary: isDelegated
             ? `Privy TEE delegated (${walletAddr.slice(0, 6)}...${walletAddr.slice(-4)})`
-            : `Privy wallet linked (${body.privyEmail ?? "Passkey / Email"})`,
+            : `Privy embedded wallet verified (${walletAddr.slice(0, 6)}...${walletAddr.slice(-4)})`,
           status: "CONFIRMED",
           reason: isDelegated
             ? "User approved scoped Privy TEE delegation for autonomous Solana execution."
-            : "User signed in with Privy and provisioned a non-custodial embedded Solana wallet.",
+            : "User signed in with Privy and provisioned a verified embedded Solana wallet.",
         });
       }
     }
 
     const state = await getUserAgentDashboardState(userId);
     const res = NextResponse.json({ ok: true, ...state });
-    if (isNew) {
-      res.cookies.set(AGENT_SESSION_COOKIE, userId, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 90,
-      });
-    }
-    return res;
+    return isNew ? attachSignedSessionCookie(res, userId) : res;
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : String(err) },

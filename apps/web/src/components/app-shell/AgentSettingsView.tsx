@@ -23,6 +23,7 @@ interface AgentSettingsPayload {
   authenticated?: boolean;
   solUsdPrice?: number;
   betaMaxSolAllowance?: number;
+  telegramLinkToken?: string | null;
   settings: {
     userId: string;
     onboardingCompleted: boolean;
@@ -532,20 +533,25 @@ export function AgentSettingsView() {
               showUnavailableHint={true}
             />
             <a
-              href={`https://t.me/thevouchabot?start=link_${encodeURIComponent(settings.userId)}`}
+              href={
+                data.telegramLinkToken
+                  ? `https://t.me/thevouchabot?start=link_${encodeURIComponent(data.telegramLinkToken)}`
+                  : "https://t.me/thevouchabot"
+              }
               target="_blank"
               rel="noreferrer"
-              onClick={() =>
-                void patchSettings(
-                  { notifications: { telegramLinked: true } },
-                  "Linked @thevouchabot — your agent settings now persist to your Telegram identity.",
-                )
-              }
             >
               <GlassButton variant="default" size="sm">
                 Connect via Telegram (@thevouchabot)
               </GlassButton>
             </a>
+            <button
+              type="button"
+              className="settings-inline-btn"
+              onClick={() => void loadState()}
+            >
+              I&apos;ve Linked in Telegram — Refresh
+            </button>
           </div>
 
           <div className="settings-auth-wall-features">
@@ -886,14 +892,13 @@ export function AgentSettingsView() {
               </p>
               <div className="settings-step-actions">
                 <a
-                  href="https://t.me/thevouchabot?start=settings"
+                  href={
+                    data.telegramLinkToken
+                      ? `https://t.me/thevouchabot?start=link_${encodeURIComponent(data.telegramLinkToken)}`
+                      : "https://t.me/thevouchabot?start=settings"
+                  }
                   target="_blank"
                   rel="noreferrer"
-                  onClick={() =>
-                    void patchSettings({
-                      notifications: { telegramLinked: true },
-                    })
-                  }
                 >
                   <GlassButton variant="default" size="sm">
                     Link @thevouchabot
@@ -1114,12 +1119,13 @@ export function AgentSettingsView() {
                 </p>
               </div>
               <a
-                href="https://t.me/thevouchabot?start=settings"
+                href={
+                  data.telegramLinkToken
+                    ? `https://t.me/thevouchabot?start=link_${encodeURIComponent(data.telegramLinkToken)}`
+                    : "https://t.me/thevouchabot?start=settings"
+                }
                 target="_blank"
                 rel="noreferrer"
-                onClick={() =>
-                  void patchSettings({ notifications: { telegramLinked: true } })
-                }
               >
                 <GlassButton variant="default" size="sm">
                   {settings.notifications.telegramLinked ? "Linked · Open Bot" : "Connect @thevouchabot"}

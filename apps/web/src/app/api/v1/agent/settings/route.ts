@@ -1,44 +1,54 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AGENT_SESSION_COOKIE,
-  createNewSessionUserId,
   getUserAgentDashboardState,
+  hasConnectedPersistentIdentity,
   updateUserAgentSettings,
   type AgentExecutionMode,
   type AgentPresetId,
   type AgentWalletProviderKind,
 } from "@/lib/agent-settings";
+import {
+  attachSignedSessionCookie,
+  createNewSessionUserId,
+  getVerifiedSessionUserId,
+  issueTelegramLinkToken,
+} from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-function resolveUserId(req: NextRequest): { userId: string; isNew: boolean } {
-  const existing = req.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
-  if (existing && existing.startsWith("usr_") && existing.length >= 16) {
-    return { userId: existing, isNew: false };
-  }
-  return { userId: createNewSessionUserId(), isNew: true };
-}
-
-function attachSessionCookie(res: NextResponse, userId: string): NextResponse {
-  res.cookies.set(AGENT_SESSION_COOKIE, userId, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 90, // 90 days
-  });
-  return res;
-}
-
 export async function GET(request: NextRequest) {
-  const { userId, isNew } = resolveUserId(request);
-  const state = await getUserAgentDashboardState(userId);
-  const res = NextResponse.json(state);
-  return isNew ? attachSessionCookie(res, userId) : res;
+  try {
+    const existing = getVerifiedSessionUserId(request);
+    const isNew = !existing;
+    const userId = existing ?? createNewSessionUserId();
+
+    const state = await getUserAgentDashboardState(userId);
+    const telegramLinkToken = state.settings.notifications.telegramLinked
+      ? null
+      : await issueTelegramLinkToken(userId);
+
+    const res = NextResponse.json({
+      ...state,
+      telegramLinkToken,
+    });
+    return isNew ? attachSignedSessionCookie(res, userId) : res;
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to initialize session." },
+      { status: 500 },
+    );
+  }
 }
 
 export async function PATCH(request: NextRequest) {
-  const { userId, isNew } = resolveUserId(request);
+  const userId = getVerifiedSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json(
+      { error: "Valid signed session required. Sign in with Email / Passkey or Telegram first." },
+      { status: 401 },
+    );
+  }
+
   let body: {
     onboardingCompleted?: boolean;
     onboardingStep?: 1 | 2 | 3 | 4;
@@ -77,26 +87,25 @@ export async function PATCH(request: NextRequest) {
 
   try {
     const currentState = await getUserAgentDashboardState(userId);
-    const hasPrivy =
-      currentState.settings.walletProvider === "privy_tee" &&
-      Boolean(currentState.settings.agentPublicKey);
-    const hasTelegram = Boolean(currentState.settings.notifications.telegramLinked);
-    const isLinkingTelegramNow = body.notifications?.telegramLinked === true;
-
-    if (!hasPrivy && !hasTelegram && !isLinkingTelegramNow) {
+    if (!hasConnectedPersistentIdentity(currentState.settings)) {
       return NextResponse.json(
         {
           error:
-            "Sign in with Email/Passkey or connect @thevouchabot on Telegram first to save persistent settings.",
+            "Authentication required. Sign in with Email / Passkey or complete Telegram linking via @thevouchabot first.",
         },
         { status: 401 },
       );
     }
 
+    // Strip server-controlled identity fields so clients can never self-assert Telegram linking
+    if (body.notifications) {
+      delete body.notifications.telegramLinked;
+      delete body.notifications.telegramHandle;
+    }
+
     await updateUserAgentSettings(userId, body);
     const state = await getUserAgentDashboardState(userId);
-    const res = NextResponse.json({ ok: true, ...state });
-    return isNew ? attachSessionCookie(res, userId) : res;
+    return NextResponse.json({ ok: true, ...state });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : String(err) },

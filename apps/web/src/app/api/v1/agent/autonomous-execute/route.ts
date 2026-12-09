@@ -10,15 +10,26 @@ import {
   getSpentLast24hSol,
 } from "@/lib/agent-wallet";
 import {
-  AGENT_SESSION_COOKIE,
   evaluateUserPolicyGate,
-  getEffectiveSignerForUser,
   getUserAgentSettings,
+  hasConnectedPersistentIdentity,
+  loadUserVaultKeypair,
 } from "@/lib/agent-settings";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
+import { getVerifiedSessionUserId } from "@/lib/session";
 import { resolveWalletAudit } from "@/lib/showcase";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(request: NextRequest) {
+  const userId = getVerifiedSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json(
+      { error: "Authentication required. Sign in before running autonomous execution." },
+      { status: 401 },
+    );
+  }
+
   let body: {
     walletAddress?: string;
     action?: "swap" | "anchor";
@@ -40,22 +51,36 @@ export async function POST(request: NextRequest) {
 
   const latencySec = Math.min(60, Math.max(1, Number(body.latencySec ?? 5) || 5));
   const action = body.action === "anchor" ? "anchor" : "swap";
-  const userId = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
 
   try {
-    // Load per-user persisted settings & isolated vault signer when session exists
-    const userSettings =
-      userId && userId.startsWith("usr_") ? await getUserAgentSettings(userId) : null;
-    const effectiveSigner =
-      userId && userId.startsWith("usr_") ? await getEffectiveSignerForUser(userId) : null;
+    const userSettings = await getUserAgentSettings(userId);
+    if (!hasConnectedPersistentIdentity(userSettings)) {
+      return NextResponse.json(
+        {
+          error:
+            "Connected identity required. Sign in with Email / Passkey or link @thevouchabot first.",
+        },
+        { status: 401 },
+      );
+    }
 
-    const effectiveLatency = userSettings?.veracityRules.minHoldTimeSec ?? latencySec;
-    const requestedSol = Number(
-      body.amountSol ?? userSettings?.guardrails.maxPerTradeSol ?? 0.005,
-    ) || 0.005;
-    const effectiveSlippage = Number(
-      body.slippageBps ?? userSettings?.guardrails.maxSlippageBps ?? 150,
-    ) || 150;
+    const userKp = await loadUserVaultKeypair(userId);
+    const executionMode = userSettings.executionMode ?? "paper";
+    if (executionMode === "live" && !userKp) {
+      return NextResponse.json(
+        {
+          error:
+            "Provision and fund your isolated Solana vault before running Live Mainnet execution.",
+        },
+        { status: 403 },
+      );
+    }
+
+    const effectiveLatency = userSettings.veracityRules.minHoldTimeSec ?? latencySec;
+    const requestedSol =
+      Number(body.amountSol ?? userSettings.guardrails.maxPerTradeSol ?? 0.01) || 0.01;
+    const effectiveSlippage =
+      Number(body.slippageBps ?? userSettings.guardrails.maxSlippageBps ?? 150) || 150;
 
     // Always re-run live CoinGecko Dual-Gate verification server-side before signing anything
     const { audit, mode } = await resolveWalletAudit(wallet, effectiveLatency);
@@ -64,28 +89,26 @@ export async function POST(request: NextRequest) {
     });
     await recordLeaderboardAudit(audit, identity);
 
-    // Evaluate user's persisted Agent Settings policy gate
+    // Always enforce user's persisted Agent Settings policy gate
     let policyRefusalReason: string | null = null;
-    if (userSettings) {
-      const spent24h = await getSpentLast24hSol();
-      const gate = evaluateUserPolicyGate({
-        settings: userSettings,
-        audit,
-        requestedSol,
-        spentLast24hSol: spent24h,
-      });
-      if (!gate.allowed) {
-        policyRefusalReason = gate.reason;
-      }
+    const spent24h = await getSpentLast24hSol();
+    const gate = evaluateUserPolicyGate({
+      settings: userSettings,
+      audit,
+      requestedSol: action === "anchor" ? 0 : requestedSol,
+      spentLast24hSol: spent24h,
+    });
+    if (!gate.allowed) {
+      policyRefusalReason = gate.reason;
     }
 
-    const executionMode = userSettings?.executionMode ?? "live";
+    // Never fall back to operator keypair — only pass user's own isolated vault keypair
     const execution =
       action === "anchor"
         ? await executeAutonomousMemoAnchor({
             audit,
             displayName: identity.displayName,
-            keypairOverride: effectiveSigner?.keypair ?? null,
+            keypairOverride: userKp,
             executionMode,
           })
         : await executeAutonomousBoundedSwap({
@@ -93,10 +116,10 @@ export async function POST(request: NextRequest) {
             displayName: identity.displayName,
             requestedSol,
             slippageBps: effectiveSlippage,
-            keypairOverride: effectiveSigner?.keypair ?? null,
+            keypairOverride: userKp,
             executionMode,
-            maxPerTradeOverride: userSettings?.guardrails.maxPerTradeSol,
-            maxDailyOverride: userSettings?.guardrails.maxDailySol,
+            maxPerTradeOverride: userSettings.guardrails.maxPerTradeSol,
+            maxDailyOverride: userSettings.guardrails.maxDailySol,
             policyRefusalReason,
           });
 

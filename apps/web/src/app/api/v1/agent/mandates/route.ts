@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AGENT_SESSION_COOKIE,
   BETA_MAX_SOL_ALLOWANCE,
   getUserAgentSettings,
   hasConnectedPersistentIdentity,
@@ -14,6 +13,7 @@ import {
   revokeAgentMandate,
   upsertAgentMandate,
 } from "@/lib/agent-wallet";
+import { getVerifiedSessionUserId } from "@/lib/session";
 import { resolveWalletAudit } from "@/lib/showcase";
 
 export const dynamic = "force-dynamic";
@@ -24,10 +24,10 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  const userId = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
-  if (!userId || !userId.startsWith("usr_")) {
+  const userId = getVerifiedSessionUserId(request);
+  if (!userId) {
     return NextResponse.json(
-      { error: "Sign in with Email / Passkey or connect @thevouchabot on Telegram first." },
+      { error: "Valid signed session required. Sign in with Email / Passkey or Telegram first." },
       { status: 401 },
     );
   }

@@ -22,7 +22,7 @@ function PrivyInnerControl({
   onSynced: () => Promise<void>;
   onBanner: (banner: { kind: "ok" | "err"; text: string }) => void;
 }) {
-  const { ready, authenticated, user, login, logout } = usePrivy();
+  const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
   const { ready: solReady, wallets: solWallets, createWallet } = useSolanaWallets();
   const { delegateWallet, revokeWallets } = useDelegatedActions();
   const [busy, setBusy] = useState<string | null>(null);
@@ -39,22 +39,34 @@ function PrivyInnerControl({
   );
   const emailLabel = user?.email?.address ?? user?.google?.email ?? null;
 
+  const postPrivyAction = async (action: "link" | "delegate" | "revoke") => {
+    const token = await getAccessToken();
+    if (!token) throw new Error("Privy access token unavailable. Please sign in again.");
+    const res = await fetch("/api/v1/agent/settings/privy", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ action }),
+    });
+    if (!res.ok) {
+      const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errJson.error ?? "Privy server verification failed.");
+    }
+  };
+
   // Auto-create embedded Solana wallet if authenticated via email/passkey and none exists yet
   useEffect(() => {
     if (!ready || !solReady || !authenticated) return;
     if (embeddedSolWallet?.address) {
       if (lastSyncedAddr.current !== `${embeddedSolWallet.address}:${isDelegated}`) {
         lastSyncedAddr.current = `${embeddedSolWallet.address}:${isDelegated}`;
-        void fetch("/api/v1/agent/settings/privy", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "link",
-            privyWalletAddress: embeddedSolWallet.address,
-            privyEmail: emailLabel,
-            delegated: isDelegated,
-          }),
-        }).then(() => onSynced());
+        void postPrivyAction("link")
+          .then(() => onSynced())
+          .catch(() => {
+            lastSyncedAddr.current = null;
+          });
       }
       return;
     }
@@ -64,16 +76,7 @@ function PrivyInnerControl({
       try {
         const created = await createWallet();
         if (!cancelled && created?.address) {
-          await fetch("/api/v1/agent/settings/privy", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              action: "link",
-              privyWalletAddress: created.address,
-              privyEmail: emailLabel,
-              delegated: false,
-            }),
-          });
+          await postPrivyAction("link");
           await onSynced();
         }
       } catch {
@@ -93,16 +96,7 @@ function PrivyInnerControl({
         address: embeddedSolWallet.address,
         chainType: "solana",
       });
-      await fetch("/api/v1/agent/settings/privy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "delegate",
-          privyWalletAddress: embeddedSolWallet.address,
-          privyEmail: emailLabel,
-          delegated: true,
-        }),
-      });
+      await postPrivyAction("delegate");
       await onSynced();
       onBanner({
         kind: "ok",
@@ -125,14 +119,7 @@ function PrivyInnerControl({
     setBusy("revoke");
     try {
       await revokeWallets();
-      await fetch("/api/v1/agent/settings/privy", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "revoke",
-          privyWalletAddress: embeddedSolWallet?.address ?? null,
-        }),
-      });
+      await postPrivyAction("revoke");
       await onSynced();
       onBanner({
         kind: "ok",
