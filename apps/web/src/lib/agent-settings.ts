@@ -192,12 +192,22 @@ async function readJsonFile<T>(filename: string, fallback: T): Promise<T> {
   }
 }
 
+const fileWriteLocks = new Map<string, Promise<void>>();
+
 async function writeJsonFileAtomic(filename: string, data: unknown, mode = 0o600): Promise<void> {
-  const fullPath = getDataPath(filename);
-  await fsp.mkdir(path.dirname(fullPath), { recursive: true });
-  const tmp = `${fullPath}.${process.pid}.${Date.now()}.tmp`;
-  await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: "utf8", mode });
-  await fsp.rename(tmp, fullPath);
+  const prev = fileWriteLocks.get(filename) ?? Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(async () => {
+      const fullPath = getDataPath(filename);
+      await fsp.mkdir(path.dirname(fullPath), { recursive: true });
+      const nonce = crypto.randomBytes(6).toString("hex");
+      const tmp = `${fullPath}.${process.pid}.${Date.now()}.${nonce}.tmp`;
+      await fsp.writeFile(tmp, JSON.stringify(data, null, 2), { encoding: "utf8", mode });
+      await fsp.rename(tmp, fullPath);
+    });
+  fileWriteLocks.set(filename, next);
+  await next;
 }
 
 export function createNewSessionUserId(): string {
