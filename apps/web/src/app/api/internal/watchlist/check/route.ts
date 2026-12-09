@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import type { VouchaAuditResult } from "@voucha/core";
 import { resolveSolanaIdentityWithRegistry } from "@/lib/kol-registry";
@@ -27,13 +28,24 @@ const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://voucha.incepture.
  * - Pushes private Telegram alerts when a watched trader degrades
  * - Autonomously revokes active copy-trade mandates on degradation and anchors a revocation receipt onchain
  */
-export async function POST(request: NextRequest) {
-  const host = request.headers.get("host") ?? "";
-  const isLocal = host.startsWith("127.0.0.1") || host.startsWith("localhost");
-  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
-  const providedSecret = request.headers.get("x-voucha-internal-secret")?.trim();
+function safeEqual(a: string, b: string): boolean {
+  const ba = Buffer.from(a, "utf8");
+  const bb = Buffer.from(b, "utf8");
+  return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+}
 
-  if (!isLocal && (!expectedSecret || providedSecret !== expectedSecret)) {
+export async function POST(request: NextRequest) {
+  const expectedSecret =
+    process.env.VOUCHA_INTERNAL_SECRET?.trim() ||
+    process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (!expectedSecret) {
+    return NextResponse.json(
+      { error: "Internal watchlist secret is not configured." },
+      { status: 503 },
+    );
+  }
+  const providedSecret = request.headers.get("x-voucha-internal-secret")?.trim() ?? "";
+  if (!providedSecret || !safeEqual(providedSecret, expectedSecret)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

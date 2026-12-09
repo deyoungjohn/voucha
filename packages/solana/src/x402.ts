@@ -64,6 +64,11 @@ export type OnchainPaymentVerifier = (
   requiredAtomic: bigint,
 ) => Promise<boolean>;
 
+export interface X402ReplayStore {
+  has(signature: string): Promise<boolean> | boolean;
+  claim(signature: string): Promise<boolean> | boolean;
+}
+
 export function usdcToAtomicUnits(priceUsdc: number): bigint {
   return BigInt(Math.round(priceUsdc * 1_000_000));
 }
@@ -154,9 +159,10 @@ export async function verifyX402Payment(params: {
   config: X402GateConfig;
   resourceUrl: string;
   consumedSignatures?: Set<string>;
+  replayStore?: X402ReplayStore;
   onchainVerifier?: OnchainPaymentVerifier;
 }): Promise<X402VerificationResult> {
-  const { config, resourceUrl, consumedSignatures, onchainVerifier } = params;
+  const { config, resourceUrl, consumedSignatures, replayStore, onchainVerifier } = params;
 
   if (!config.enabled) {
     return {
@@ -239,6 +245,23 @@ export async function verifyX402Payment(params: {
     };
   }
 
+  if (replayStore && (await replayStore.has(parsed.payload.signature))) {
+    const errMsg = `Payment signature ${parsed.payload.signature} has already been redeemed.`;
+    const challenge = buildX402PaymentRequired({
+      config,
+      resourceUrl,
+      error: errMsg,
+    });
+    return {
+      allowed: false,
+      status: 402,
+      mode: "payment_required",
+      headers: challenge.headers,
+      challengeBody: challenge.body,
+      error: errMsg,
+    };
+  }
+
   if (onchainVerifier) {
     const confirmed = await onchainVerifier(parsed, requiredAtomic);
     if (!confirmed) {
@@ -254,6 +277,26 @@ export async function verifyX402Payment(params: {
         headers: challenge.headers,
         challengeBody: challenge.body,
         error: challenge.body.error,
+      };
+    }
+  }
+
+  if (replayStore) {
+    const claimed = await replayStore.claim(parsed.payload.signature);
+    if (!claimed) {
+      const errMsg = `Payment signature ${parsed.payload.signature} has already been redeemed.`;
+      const challenge = buildX402PaymentRequired({
+        config,
+        resourceUrl,
+        error: errMsg,
+      });
+      return {
+        allowed: false,
+        status: 402,
+        mode: "payment_required",
+        headers: challenge.headers,
+        challengeBody: challenge.body,
+        error: errMsg,
       };
     }
   }
