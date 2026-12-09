@@ -3362,13 +3362,37 @@ tr:last-child td {
   transform: rotate(180deg);
 }
 
-.beui-pulse-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: #818cf8;
-  box-shadow: 0 0 8px rgba(129, 140, 248, 0.85);
-  animation: beuiPulse 1.3s ease-in-out infinite;
+.beui-agent-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.beui-progress-glyph {
+  display: grid;
+  grid-template-columns: repeat(3, 3px);
+  grid-template-rows: repeat(3, 3px);
+  gap: 1.5px;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.beui-glyph-cell {
+  width: 3px;
+  height: 3px;
+  border-radius: 1px;
+  background: rgba(244, 244, 245, 0.88);
+  opacity: 0.22;
+  animation: beuiGlyphWave 1.15s ease-in-out infinite;
+}
+
+.beui-progress-timer {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  padding-left: 2px;
 }
 
 .beui-shimmer-text {
@@ -3494,9 +3518,20 @@ tr:last-child td {
   100% { background-position: -100% 0; }
 }
 
-@keyframes beuiPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.82); }
+@keyframes beuiGlyphWave {
+  0%, 100% { opacity: 0.18; transform: scale(0.78); }
+  45% { opacity: 1; transform: scale(1.06); }
+}
+
+@keyframes beuiMsgIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @keyframes beuiRowIn {
@@ -3506,7 +3541,8 @@ tr:last-child td {
 
 @media (prefers-reduced-motion: reduce) {
   .beui-shimmer-text,
-  .beui-pulse-dot,
+  .beui-glyph-cell,
+  .beui-msg-animate,
   .beui-row {
     animation: none;
   }
@@ -4006,5 +4042,306 @@ tr:last-child td {
 @media (max-width: 640px) {
   .settings-wizard-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+
+/* ============================================================================
+   BeUI-Modeled Agent Message Thread & Standard Agent Chatbox Composer
+   ============================================================================ */
+.agent-workspace-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.agent-thread-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.agent-thread-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-thread-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.agent-thread-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.beui-msg-group {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.beui-msg-group-compact {
+  gap: 8px;
+}
+
+.beui-msg-group-default {
+  gap: 16px;
+}
+
+.agent-thread-messages {
+  max-height: 540px;
+  overflow-y: auto;
+  padding-right: 4px;
+  scrollbar-width: thin;
+}
+
+.agent-turn-pair {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.beui-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+}
+
+.beui-msg-user {
+  flex-direction: row-reverse;
+}
+
+.beui-msg-assistant {
+  flex-direction: row;
+}
+
+.beui-msg-animate {
+  animation: beuiMsgIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.beui-msg-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+  margin-top: 2px;
+  letter-spacing: -0.01em;
+}
+
+.beui-msg-avatar-assistant {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+}
+
+.beui-msg-avatar-user {
+  background: rgba(94, 106, 210, 0.18);
+  border: 1px solid rgba(113, 112, 255, 0.34);
+  color: #e0e7ff;
+  font-size: 10px;
+}
+
+.beui-msg-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.beui-msg-user .beui-msg-content {
+  align-items: flex-end;
+}
+
+.beui-msg-assistant .beui-msg-content {
+  align-items: flex-start;
+}
+
+.beui-msg-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.beui-msg-user .beui-msg-header {
+  justify-content: flex-end;
+}
+
+.beui-msg-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.beui-msg-author {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.beui-msg-time {
+  font-size: 11px;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.beui-msg-bubble {
+  border-radius: 14px;
+  padding: 11px 14px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink-body);
+  max-width: 100%;
+}
+
+.beui-msg-bubble-user.beui-msg-bubble-solid {
+  background: rgba(94, 106, 210, 0.22);
+  border: 1px solid rgba(113, 112, 255, 0.35);
+  color: var(--ink);
+  border-top-right-radius: 4px;
+  max-width: min(82%, 620px);
+}
+
+.beui-msg-bubble-assistant.beui-msg-bubble-soft {
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  border-top-left-radius: 4px;
+  width: 100%;
+}
+
+.agent-user-prompt-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-sans);
+}
+
+.agent-turn-activity {
+  width: 100%;
+}
+
+.agent-turn-verdict-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.agent-turn-trader-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.beui-msg-footer {
+  width: 100%;
+  padding-top: 2px;
+}
+
+/* Standard Agent Chatbox Composer */
+.agent-composer-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agent-composer-box {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.agent-composer-box:focus-within {
+  border-color: rgba(113, 112, 255, 0.55);
+  background: rgba(255, 255, 255, 0.042);
+  box-shadow: 0 0 0 3px rgba(94, 106, 210, 0.16);
+}
+
+.agent-composer-textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 160px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 4px 0;
+}
+
+.agent-composer-textarea::placeholder {
+  color: var(--ink-muted);
+}
+
+.agent-composer-inline-action {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.agent-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.agent-composer-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 640px) {
+  .agent-composer-box {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px 12px;
+  }
+
+  .agent-composer-inline-action {
+    justify-content: flex-end;
+  }
+
+  .agent-composer-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .agent-composer-toolbar-left {
+    width: 100%;
+  }
+
+  .beui-msg-bubble-user.beui-msg-bubble-solid {
+    max-width: 92%;
   }
 }
