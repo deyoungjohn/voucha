@@ -17,6 +17,7 @@ import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { GlassTooltip } from "@/components/liquid-glass/GlassTooltip";
 import { MotionPagination } from "@/components/MotionPagination";
+import { AgentActivity, type VouchaActivityItem, type VouchaTraceKind } from "@/components/AgentActivity";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 import { anchorAuditOnDevnet, executeBoundedJupiterCopyTrade, type AnchorStage } from "@/lib/solana-wallet-anchor";
 
@@ -53,19 +54,21 @@ interface AgentComparisonSnapshot {
 }
 
 interface AuditApiPayload {
-  mode: "live" | "showcase";
-  paymentMode: string;
-  identity: SolanaIdentity;
-  verdictPda: string | null;
-  audit: VouchaAuditResult;
-  memoReceipt: string;
-  receiptHash: string;
-  groundedReport: string;
+  kind?: "wallet_audit" | "chat_answer";
+  mode?: "live" | "showcase";
+  paymentMode?: string;
+  identity?: SolanaIdentity;
+  verdictPda?: string | null;
+  audit?: VouchaAuditResult;
+  memoReceipt?: string;
+  receiptHash?: string;
+  groundedReport?: string;
   agentAction?: string;
   agentPlan?: string;
   activeQuestion?: string;
   plannerModel?: string;
   reasoningModel?: string;
+  durationSec?: number;
   agentTrace?: AgentLogicStep[];
   agentMemo?: string;
   suggestedFollowups?: string[];
@@ -74,6 +77,57 @@ interface AuditApiPayload {
     secondary: AgentComparisonSnapshot;
   } | null;
   jupiterQuote?: AgentJupiterQuote | null;
+}
+
+const LIVE_WORKING_TRACE: VouchaActivityItem[] = [
+  {
+    id: "live-plan",
+    kind: "thinking",
+    label: "Decoding request with strict JSON schema",
+    detail: "Parsing intent, trader handles, .sol SNS domains, and policy guardrails.",
+    meta: "Intent Planner",
+  },
+  {
+    id: "live-identity",
+    kind: "search",
+    label: "Resolving trader identity & Bonfida .sol SNS",
+    detail: "Checking 380+ attributed Solana KOLs and live SNS domain records.",
+    meta: "Identity",
+  },
+  {
+    id: "live-cg",
+    kind: "read",
+    label: "Querying CoinGecko Solana DEX balances & transfers",
+    detail: "Separating genuine open-market DEX buys from free transfers and wash loops.",
+    meta: "CoinGecko API",
+  },
+  {
+    id: "live-gate",
+    kind: "run",
+    label: "Evaluating Dual-Gate policy & Jupiter routing",
+    detail: "Checking organic profit ratio, hold-time copy window, and bounded swap quote.",
+    meta: "Copy-Trade Gate",
+  },
+];
+
+function mapStepsToBeuiItems(steps: AgentLogicStep[] | undefined): VouchaActivityItem[] {
+  if (!steps?.length) return [];
+  return steps.map((step): VouchaActivityItem => {
+    let kind: VouchaTraceKind = "read";
+    if (step.status === "blocked") kind = "blocked";
+    else if (step.status === "warn") kind = "warn";
+    else if (step.id === "intent_plan") kind = "thinking";
+    else if (step.id === "identity_search") kind = "search";
+    else if (step.id === "copy_window" || step.id === "policy_action") kind = "run";
+    else if (step.id === "direct_response") kind = "message";
+    return {
+      id: step.id,
+      kind,
+      label: step.title,
+      detail: step.detail,
+      meta: step.sourceLabel,
+    };
+  });
 }
 
 interface AnchorState {
@@ -323,6 +377,7 @@ export function VouchaDashboard() {
   const [noClaimNotice, setNoClaimNotice] = useState<string | null>(null);
   const [followupInput, setFollowupInput] = useState<string>("");
   const [activeFollowupLabel, setActiveFollowupLabel] = useState<string | null>(null);
+  const [liveTraceCount, setLiveTraceCount] = useState<number>(1);
   const agentPanelRef = useRef<HTMLElement | null>(null);
   const [swapState, setSwapState] = useState<{
     status: "idle" | AnchorStage | "sent" | "error";
@@ -353,7 +408,7 @@ export function VouchaDashboard() {
         body: JSON.stringify({
           prompt: trimmed,
           ...(isRawWallet ? { walletAddress: trimmed } : {}),
-          ...(payload?.audit.wallet_address ? { activeWallet: payload.audit.wallet_address } : {}),
+          ...(payload?.audit?.wallet_address ? { activeWallet: payload.audit?.wallet_address } : {}),
           latencySec: latency,
           maxSol: 0.05,
         }),
@@ -372,6 +427,20 @@ export function VouchaDashboard() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (!loading) {
+      setLiveTraceCount(1);
+      return;
+    }
+    setLiveTraceCount(1);
+    const timers = [
+      window.setTimeout(() => setLiveTraceCount(2), 550),
+      window.setTimeout(() => setLiveTraceCount(3), 1300),
+      window.setTimeout(() => setLiveTraceCount(4), 2200),
+    ];
+    return () => timers.forEach(window.clearTimeout);
+  }, [loading]);
 
   useEffect(() => {
     const paramWallet =
@@ -479,11 +548,11 @@ export function VouchaDashboard() {
   }
 
   async function handleAnchorOnchain() {
-    if (!payload) return;
+    if (!payload?.audit) return;
     setAnchor({ status: "connecting" });
     try {
       const result = await anchorAuditOnDevnet({
-        walletAddress: payload.audit.wallet_address,
+        walletAddress: payload.audit?.wallet_address,
         onStage: (stage) => setAnchor({ status: stage }),
       });
       setProofMoreOpen(false);
@@ -514,7 +583,7 @@ export function VouchaDashboard() {
 
   function handleShareAuditLink() {
     if (!payload || typeof window === "undefined") return;
-    const auditUrl = `${window.location.origin}/app?wallet=${encodeURIComponent(payload.audit.wallet_address)}`;
+    const auditUrl = `${window.location.origin}/app?wallet=${encodeURIComponent(payload.audit?.wallet_address ?? "")}`;
     copyValue("audit-link", auditUrl);
   }
 
@@ -779,6 +848,66 @@ export function VouchaDashboard() {
 
       {error && <div className="error-box">{error}</div>}
 
+      {loading && !payload && (
+        <section className="panel agent-trace-panel" style={{ marginBottom: "16px" }}>
+          <div className="panel-heading" style={{ marginBottom: "8px" }}>
+            <span>Voucha Agent Activity</span>
+            <span className="meta-kv">Data by CoinGecko API</span>
+          </div>
+          <AgentActivity
+            items={LIVE_WORKING_TRACE.slice(0, liveTraceCount)}
+            status="working"
+            activeLabel={activeFollowupLabel ? `Running: ${activeFollowupLabel}…` : "Running the agent trace…"}
+            defaultOpen={true}
+            maxHeight={240}
+          />
+        </section>
+      )}
+
+      {payload && payload.kind === "chat_answer" && (
+        <section ref={agentPanelRef} className="panel agent-trace-panel" style={{ marginBottom: "16px" }}>
+          <div className="panel-heading" style={{ marginBottom: "10px" }}>
+            <span>Voucha Agent Response</span>
+            <span className="meta-kv">Data by CoinGecko API</span>
+          </div>
+          <AgentActivity
+            items={loading ? LIVE_WORKING_TRACE.slice(0, liveTraceCount) : mapStepsToBeuiItems(payload.agentTrace)}
+            status={loading ? "working" : "complete"}
+            durationSec={payload.durationSec ?? 0}
+            activeLabel="Thinking…"
+            defaultOpen={false}
+            collapseOnComplete={true}
+            maxHeight={220}
+          />
+          {payload.agentMemo && (
+            <p className="agent-memo-text" style={{ marginTop: "12px" }}>{payload.agentMemo}</p>
+          )}
+          {payload.suggestedFollowups && payload.suggestedFollowups.length > 0 && (
+            <div className="agent-followup-section">
+              <div className="agent-followup-chips">
+                {payload.suggestedFollowups.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="agent-prompt-chip"
+                    disabled={loading}
+                    onClick={() => {
+                      setWalletInput(q);
+                      setActiveFollowupLabel(q);
+                      void runAudit(q, strictSniperFilter ? copyLatencySec : 1).finally(() =>
+                        setActiveFollowupLabel(null),
+                      );
+                    }}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {!payload && !loading && !error && (
         <section className="panel" style={{ textAlign: "center", padding: "44px 24px" }}>
           <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--ink)", marginBottom: "8px" }}>
@@ -818,9 +947,9 @@ export function VouchaDashboard() {
                 <span className={`badge ${verdict.badge}`} style={{ fontSize: "12.5px", padding: "4px 11px" }}>
                   {verdict.label}
                 </span>
-                {payload.identity.displayName && (
+                {payload.identity?.displayName && (
                   <span style={{ fontSize: "15px", fontWeight: 600, color: "var(--ink)" }}>
-                    {payload.identity.displayName}
+                    {payload.identity?.displayName}
                   </span>
                 )}
               </div>
@@ -1001,22 +1130,25 @@ export function VouchaDashboard() {
                 </div>
               )}
 
-              {payload.agentTrace && payload.agentTrace.length > 0 && (
-                <div className="agent-trace-list">
-                  {payload.agentTrace.map((step, idx) => (
-                    <div key={step.id} className="agent-trace-row">
-                      <span className={`agent-trace-dot agent-trace-dot-${step.status}`} />
-                      <div className="agent-trace-content">
-                        <div className="agent-trace-top">
-                          <span className="agent-trace-label">
-                            {idx + 1}. {step.title}
-                          </span>
-                          <span className="agent-trace-source">{step.sourceLabel}</span>
-                        </div>
-                        <div className="agent-trace-detail">{step.detail}</div>
-                      </div>
-                    </div>
-                  ))}
+              {(loading || (payload.agentTrace && payload.agentTrace.length > 0)) && (
+                <div style={{ marginTop: "8px" }}>
+                  <AgentActivity
+                    items={
+                      loading
+                        ? LIVE_WORKING_TRACE.slice(0, liveTraceCount)
+                        : mapStepsToBeuiItems(payload.agentTrace)
+                    }
+                    status={loading ? "working" : "complete"}
+                    durationSec={payload.durationSec ?? 0}
+                    activeLabel={
+                      activeFollowupLabel
+                        ? `Running: ${activeFollowupLabel}…`
+                        : "Running the agent trace…"
+                    }
+                    defaultOpen={true}
+                    collapseOnComplete={false}
+                    maxHeight={260}
+                  />
                 </div>
               )}
 

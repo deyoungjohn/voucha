@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSolanaIdentityWithRegistry } from "@/lib/kol-registry";
+import {
+  getKolRegistryStats,
+  resolveSolanaIdentityWithRegistry,
+} from "@/lib/kol-registry";
 import { formatGroundedForensicReport } from "@voucha/mcp";
 import {
   deriveVouchaVerdictPda,
@@ -7,6 +10,7 @@ import {
   USDC_MINTS,
 } from "@voucha/solana";
 import {
+  answerGeneralAgentQuestion,
   buildComparisonSnapshot,
   fmtImpactPct,
   planAgentIntent,
@@ -56,6 +60,7 @@ async function fetchLiveBoundedJupiterQuote(
 }
 
 export async function POST(request: NextRequest) {
+  const startedAt = performance.now();
   let body: {
     prompt?: string;
     walletAddress?: string;
@@ -70,9 +75,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
+  const cleanPrompt = (body.prompt ?? "").trim();
+
   // Stage 1: Strict-schema Gemini 2.5 Flash planner (with OpenRouter fallback) + server-side validation
   const plan = await planAgentIntent({
-    prompt: (body.prompt ?? "").trim(),
+    prompt: cleanPrompt,
     explicitWallet: body.walletAddress,
     activeWallet: body.activeWallet,
     defaultLatencySec: body.latencySec ?? 5,
@@ -81,12 +88,57 @@ export async function POST(request: NextRequest) {
   });
 
   if (!plan.walletAddress) {
+    if (!cleanPrompt) {
+      return NextResponse.json(
+        {
+          error:
+            "Enter a question, Solana wallet address, .sol domain, or trader name (e.g. Naruza, toly.sol, Cupsey).",
+        },
+        { status: 400 },
+      );
+    }
+
+    const stats = await getKolRegistryStats();
+    const general = await answerGeneralAgentQuestion({
+      prompt: cleanPrompt,
+      kolRegistryCount: stats.total,
+    });
+    const durationSec = Number(((performance.now() - startedAt) / 1000).toFixed(1));
+
     return NextResponse.json(
       {
-        error:
-          "Include a Solana wallet address, a .sol domain, or a known trader name (e.g. Naruza, Cupsey, Toxic weast) in your request.",
+        kind: "chat_answer",
+        activeQuestion: cleanPrompt,
+        plannerModel: plan.plannerModel,
+        reasoningModel: general.model,
+        durationSec,
+        agentMemo: general.answer,
+        agentTrace: [
+          {
+            id: "intent_plan",
+            sourceLabel: "Intent Planner",
+            title: "Parsed Natural-Language Request",
+            status: "ok",
+            detail: plan.planSummary,
+          },
+          {
+            id: "identity_search",
+            sourceLabel: "KOL & SNS Lookup",
+            title: `Checked ${stats.total} Tracked KOLs & Bonfida .sol SNS`,
+            status: "warn",
+            detail: "No linked Solana wallet address matched this query; answering conversationally instead.",
+          },
+          {
+            id: "direct_response",
+            sourceLabel: "Voucha Agent",
+            title: "Generated Grounded Response",
+            status: "ok",
+            detail: "Responded without fabricating onchain wallet metrics.",
+          },
+        ],
+        suggestedFollowups: general.suggestedFollowups,
       },
-      { status: 400 },
+      { status: 200 },
     );
   }
 
@@ -166,8 +218,11 @@ export async function POST(request: NextRequest) {
         }
       : null;
 
+    const durationSec = Number(((performance.now() - startedAt) / 1000).toFixed(1));
+
     return NextResponse.json(
       {
+        kind: "wallet_audit",
         mode,
         paymentMode: "free_tier",
         identity,
@@ -181,6 +236,7 @@ export async function POST(request: NextRequest) {
         activeQuestion: plan.focusQuestion,
         plannerModel: plan.plannerModel,
         reasoningModel: reasoning.reasoningModel,
+        durationSec,
         agentMemo: reasoning.summary,
         agentTrace: reasoning.logicSteps,
         suggestedFollowups: reasoning.suggestedFollowups,
