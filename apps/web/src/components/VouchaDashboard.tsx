@@ -1683,9 +1683,20 @@ export function VouchaDashboard() {
               <div className="panel-heading" style={{ marginBottom: "10px" }}>
                 <span>Scoped Autonomous Agent Wallet</span>
                 <span className="meta-kv">
-                  {agentWallet.status.configured && agentWallet.status.publicKey
-                    ? `${agentWallet.status.publicKey.slice(0, 6)}...${agentWallet.status.publicKey.slice(-4)} · ${agentWallet.status.network === "solana-mainnet" ? "Solana Mainnet" : "Solana Devnet"}`
-                    : "Not synced to server yet"}
+                  {agentWallet.status.configured && agentWallet.status.publicKey ? (
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                      <span>
+                        {`${agentWallet.status.publicKey.slice(0, 6)}...${agentWallet.status.publicKey.slice(-4)} · ${agentWallet.status.network === "solana-mainnet" ? "Solana Mainnet" : "Solana Devnet"}`}
+                      </span>
+                      <a href="/app/settings" style={{ color: "#a5b4fc", textDecoration: "underline" }}>
+                        Manage Permissions
+                      </a>
+                    </span>
+                  ) : (
+                    <a href="/app/settings" style={{ color: "#a5b4fc", textDecoration: "underline" }}>
+                      Set Up Agent in &lt; 2 Mins &rarr;
+                    </a>
+                  )}
                 </span>
               </div>
               <div className="agent-wallet-stats">

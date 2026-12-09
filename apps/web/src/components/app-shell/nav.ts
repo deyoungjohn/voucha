@@ -9,6 +9,7 @@ export interface AppNavItem {
 
 export const MAIN_APP_NAV: readonly AppNavItem[] = [
   { href: "/app", label: "Voucha Agent", icon: "bot" },
+  { href: "/app/settings", label: "Agent Settings", icon: "settings" },
   { href: "/app/copy-gate", label: "Copy-Trade Gate", icon: "shield" },
   { href: "/app/leaderboard", label: "Monitored Wallets", icon: "leaderboard" },
   { href: "/app/attestations", label: "Onchain Proofs", icon: "terminal" },

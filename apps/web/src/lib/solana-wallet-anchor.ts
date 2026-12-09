@@ -1,4 +1,4 @@
-import { Connection, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { Connection, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
 
 export type AnchorStage = "connecting" | "building" | "signing" | "confirming";
 
@@ -248,5 +248,78 @@ export async function executeBoundedJupiterCopyTrade(opts: {
   return {
     signature,
     explorerUrl: `https://explorer.solana.com/tx/${signature}`,
+  };
+}
+
+
+export async function connectBrowserSolanaWallet(): Promise<{
+  publicKey: string;
+  providerName: string;
+}> {
+  const provider = detectSolanaProvider();
+  if (!provider || !provider.connect) {
+    throw new Error(
+      "No Solana browser wallet detected. Install or unlock Phantom, Backpack, or Solflare.",
+    );
+  }
+  const connected = await provider.connect();
+  const publicKey = connected?.publicKey?.toString() ?? provider.publicKey?.toString() ?? "";
+  if (!publicKey) {
+    throw new Error("Wallet connected, but no public key was returned.");
+  }
+  const providerName = provider.isPhantom
+    ? "Phantom"
+    : provider.isBackpack
+      ? "Backpack"
+      : provider.isSolflare
+        ? "Solflare"
+        : "Solana Wallet";
+  return { publicKey, providerName };
+}
+
+export async function fundAgentVaultFromBrowserWallet(opts: {
+  destinationAddress: string;
+  amountSol: number;
+}): Promise<{ signature: string; explorerUrl: string }> {
+  const provider = detectSolanaProvider();
+  if (!provider || !provider.connect) {
+    throw new Error("No Solana browser wallet detected (Phantom, Backpack, or Solflare).");
+  }
+  const connected = await provider.connect();
+  const fromStr = connected?.publicKey?.toString() ?? provider.publicKey?.toString() ?? "";
+  if (!fromStr) {
+    throw new Error("Unlock your browser wallet to fund your Voucha agent vault.");
+  }
+
+  const rpcUrl =
+    process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim() || "https://api.mainnet-beta.solana.com";
+  const connection = new Connection(rpcUrl, "confirmed");
+  const fromPubkey = new PublicKey(fromStr);
+  const toPubkey = new PublicKey(opts.destinationAddress);
+  const lamports = Math.round(Math.max(0.005, Math.min(1, opts.amountSol)) * LAMPORTS_PER_SOL);
+
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: fromPubkey, recentBlockhash: blockhash }).add(
+    SystemProgram.transfer({ fromPubkey, toPubkey, lamports }),
+  );
+
+  let signature = "";
+  if (typeof provider.signAndSendTransaction === "function") {
+    const res = await provider.signAndSendTransaction(tx);
+    signature = typeof res === "string" ? res : res.signature;
+  } else if (typeof provider.signTransaction === "function") {
+    const signed = await provider.signTransaction(tx);
+    signature = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false });
+  } else {
+    throw new Error("Connected wallet does not support transaction signing.");
+  }
+
+  await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
+  const isDevnet = rpcUrl.toLowerCase().includes("devnet");
+  return {
+    signature,
+    explorerUrl: isDevnet
+      ? `https://explorer.solana.com/tx/${signature}?cluster=devnet`
+      : `https://explorer.solana.com/tx/${signature}`,
   };
 }
