@@ -130,6 +130,43 @@ function mapStepsToBeuiItems(steps: AgentLogicStep[] | undefined): VouchaActivit
   });
 }
 
+interface ScopedAgentWalletData {
+  status: {
+    configured: boolean;
+    publicKey: string | null;
+    solBalance: number | null;
+    network: "solana-mainnet" | "solana-devnet";
+    maxPerTradeSol: number;
+    maxDailySol: number;
+    spentLast24hSol: number;
+    remainingDailySol: number;
+    activeMandateCount: number;
+  };
+  mandates: Array<{
+    walletAddress: string;
+    displayName: string;
+    status: "ACTIVE" | "REVOKED";
+    maxPerTradeSol: number;
+    dailyCapSol: number;
+    copyLatencySec: number;
+    autoRevokeOnDegrade: boolean;
+    updatedAtIso: string;
+    revokedReason?: string;
+  }>;
+  executions: Array<{
+    id: string;
+    timestampIso: string;
+    actionType: string;
+    walletAddress: string;
+    displayName: string;
+    solAmount: number;
+    outputSummary: string;
+    status: string;
+    explorerUrl?: string;
+    reason: string;
+  }>;
+}
+
 interface AnchorState {
   status: "idle" | AnchorStage | "confirmed" | "error";
   message?: string;
@@ -378,6 +415,13 @@ export function VouchaDashboard() {
   const [followupInput, setFollowupInput] = useState<string>("");
   const [activeFollowupLabel, setActiveFollowupLabel] = useState<string | null>(null);
   const [liveTraceCount, setLiveTraceCount] = useState<number>(1);
+  const [agentWallet, setAgentWallet] = useState<ScopedAgentWalletData | null>(null);
+  const [autoActionBusy, setAutoActionBusy] = useState<string | null>(null);
+  const [autoActionResult, setAutoActionResult] = useState<{
+    tone: "ok" | "error";
+    message: string;
+    explorerUrl?: string;
+  } | null>(null);
   const agentPanelRef = useRef<HTMLElement | null>(null);
   const [swapState, setSwapState] = useState<{
     status: "idle" | AnchorStage | "sent" | "error";
@@ -441,6 +485,98 @@ export function VouchaDashboard() {
     ];
     return () => timers.forEach(window.clearTimeout);
   }, [loading]);
+
+  async function refreshAgentWallet() {
+    try {
+      const r = await fetch("/api/v1/agent/wallet", { cache: "no-store" });
+      if (r.ok) {
+        setAgentWallet((await r.json()) as ScopedAgentWalletData);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleAutonomousExecute(action: "swap" | "anchor") {
+    if (!payload?.audit) return;
+    setAutoActionBusy(action);
+    setAutoActionResult(null);
+    try {
+      const resp = await fetch("/api/v1/agent/autonomous-execute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          walletAddress: payload.audit.wallet_address,
+          action,
+          amountSol: 0.005,
+          latencySec: strictSniperFilter ? copyLatencySec : 1,
+        }),
+      });
+      const json = (await resp.json()) as {
+        error?: string;
+        execution?: { outputSummary?: string; reason?: string; explorerUrl?: string; status?: string };
+      };
+      if (!resp.ok) {
+        setAutoActionResult({ tone: "error", message: json.error ?? "Autonomous execution failed." });
+      } else {
+        setAutoActionResult({
+          tone: json.execution?.status === "REFUSED" ? "error" : "ok",
+          message: json.execution?.outputSummary ?? json.execution?.reason ?? "Action completed.",
+          explorerUrl: json.execution?.explorerUrl,
+        });
+        void refreshAgentWallet();
+      }
+    } catch (err) {
+      setAutoActionResult({
+        tone: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAutoActionBusy(null);
+    }
+  }
+
+  async function handleToggleMandate(walletAddress: string, currentlyActive: boolean) {
+    setAutoActionBusy("mandate");
+    setAutoActionResult(null);
+    try {
+      const resp = await fetch("/api/v1/agent/mandates", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: currentlyActive ? "revoke" : "arm",
+          walletAddress,
+          maxPerTradeSol: 0.005,
+          dailyCapSol: 0.02,
+          copyLatencySec: strictSniperFilter ? copyLatencySec : 1,
+          autoRevokeOnDegrade: true,
+        }),
+      });
+      const json = (await resp.json()) as { error?: string };
+      if (!resp.ok) {
+        setAutoActionResult({ tone: "error", message: json.error ?? "Could not update mandate." });
+      } else {
+        setAutoActionResult({
+          tone: "ok",
+          message: currentlyActive
+            ? "Scoped copy-trade mandate revoked."
+            : "Scoped mandate armed (0.005 SOL/trade · 0.02 SOL/24h · auto-revokes on degradation).",
+        });
+        void refreshAgentWallet();
+      }
+    } catch (err) {
+      setAutoActionResult({
+        tone: "error",
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAutoActionBusy(null);
+    }
+  }
+
+  useEffect(() => {
+    void refreshAgentWallet();
+  }, []);
 
   useEffect(() => {
     const paramWallet =
@@ -1068,25 +1204,84 @@ export function VouchaDashboard() {
                         · Max slippage {(payload.jupiterQuote.slippageBps / 100).toFixed(1)}% · Price impact {payload.jupiterQuote.priceImpactLabel}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={
-                        swapState.status === "connecting" ||
-                        swapState.status === "building" ||
-                        swapState.status === "signing"
-                      }
-                      onClick={() => void handleCopyTradeSwap()}
-                    >
-                      {swapState.status === "connecting"
-                        ? "Connecting Wallet..."
-                        : swapState.status === "building"
-                          ? "Building Swap..."
-                          : swapState.status === "signing"
-                            ? "Approve in Wallet..."
-                            : `Copy via Jupiter (${payload.jupiterQuote.boundedSol} SOL)`}
-                    </button>
+                    <div className="agent-action-buttons">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={Boolean(autoActionBusy)}
+                        onClick={() => void handleAutonomousExecute("swap")}
+                        title="Autonomously sign & execute a 0.005 SOL Jupiter swap using Voucha's scoped agent wallet"
+                      >
+                        {autoActionBusy === "swap"
+                          ? "Agent Signing..."
+                          : "Auto-Execute (0.005 SOL)"}
+                      </button>
+                      {(() => {
+                        const isArmed = Boolean(
+                          agentWallet?.mandates.some(
+                            (m) => m.walletAddress === audit.wallet_address && m.status === "ACTIVE",
+                          ),
+                        );
+                        return (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={Boolean(autoActionBusy)}
+                            onClick={() => void handleToggleMandate(audit.wallet_address, isArmed)}
+                          >
+                            {autoActionBusy === "mandate"
+                              ? "Saving..."
+                              : isArmed
+                                ? "Revoke Mandate"
+                                : "Arm Mandate"}
+                          </button>
+                        );
+                      })()}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={
+                          swapState.status === "connecting" ||
+                          swapState.status === "building" ||
+                          swapState.status === "signing"
+                        }
+                        onClick={() => void handleCopyTradeSwap()}
+                      >
+                        {swapState.status === "connecting"
+                          ? "Connecting..."
+                          : swapState.status === "building"
+                            ? "Building..."
+                            : swapState.status === "signing"
+                              ? "Approve..."
+                              : `My Wallet (${payload.jupiterQuote.boundedSol} SOL)`}
+                      </button>
+                    </div>
                   </div>
+                  {autoActionResult && (
+                    <div
+                      style={{
+                        marginTop: "8px",
+                        fontSize: "12px",
+                        color: autoActionResult.tone === "ok" ? "#4ade80" : "#f87171",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span>{autoActionResult.message}</span>
+                      {autoActionResult.explorerUrl && (
+                        <a
+                          href={autoActionResult.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                        >
+                          View Onchain Tx
+                        </a>
+                      )}
+                    </div>
+                  )}
                   {swapState.status === "sent" && swapState.explorerUrl && (
                     <div style={{ marginTop: "8px", fontSize: "12px", color: "#4ade80", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                       <span>{swapState.message}</span>
@@ -1119,14 +1314,51 @@ export function VouchaDashboard() {
                         Execution paused by your copy-trade guardrails. Anchor this refusal proof onchain or ask Voucha to go deeper below.
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => setProofModalOpen(true)}
-                    >
-                      Anchor Refusal Onchain
-                    </button>
+                    <div className="agent-action-buttons">
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={Boolean(autoActionBusy)}
+                        onClick={() => void handleAutonomousExecute("anchor")}
+                      >
+                        {autoActionBusy === "anchor"
+                          ? "Anchoring..."
+                          : "Auto-Anchor Refusal (Agent)"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setProofModalOpen(true)}
+                      >
+                        My Wallet Proof
+                      </button>
+                    </div>
                   </div>
+                  {autoActionResult && (
+                    <div
+                      style={{
+                        marginTop: "8px",
+                        fontSize: "12px",
+                        color: autoActionResult.tone === "ok" ? "#4ade80" : "#f87171",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        flexWrap: "wrap",
+                      }}
+                    >
+                      <span>{autoActionResult.message}</span>
+                      {autoActionResult.explorerUrl && (
+                        <a
+                          href={autoActionResult.explorerUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                        >
+                          View Onchain Tx
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1446,7 +1678,68 @@ export function VouchaDashboard() {
             />
           </section>
 
-          {/* Liquid Glass Technical Proof Modal (morphs into compact Anchored modal after signing) */}
+              {agentWallet && (
+            <section className="panel agent-wallet-panel" style={{ marginBottom: "16px" }}>
+              <div className="panel-heading" style={{ marginBottom: "10px" }}>
+                <span>Scoped Autonomous Agent Wallet</span>
+                <span className="meta-kv">
+                  {agentWallet.status.configured && agentWallet.status.publicKey
+                    ? `${agentWallet.status.publicKey.slice(0, 6)}...${agentWallet.status.publicKey.slice(-4)} · ${agentWallet.status.network === "solana-mainnet" ? "Solana Mainnet" : "Solana Devnet"}`
+                    : "Not synced to server yet"}
+                </span>
+              </div>
+              <div className="agent-wallet-stats">
+                <div className="agent-wallet-stat">
+                  <span>Agent Balance</span>
+                  <strong>
+                    {agentWallet.status.solBalance !== null
+                      ? `${agentWallet.status.solBalance.toFixed(4)} SOL`
+                      : "—"}
+                  </strong>
+                </div>
+                <div className="agent-wallet-stat">
+                  <span>Per-Trade Cap</span>
+                  <strong>{agentWallet.status.maxPerTradeSol} SOL</strong>
+                </div>
+                <div className="agent-wallet-stat">
+                  <span>24h Budget Left</span>
+                  <strong>
+                    {agentWallet.status.remainingDailySol.toFixed(3)} / {agentWallet.status.maxDailySol} SOL
+                  </strong>
+                </div>
+                <div className="agent-wallet-stat">
+                  <span>Active Mandates</span>
+                  <strong>{agentWallet.status.activeMandateCount}</strong>
+                </div>
+              </div>
+              {agentWallet.executions.length > 0 && (
+                <div className="agent-ledger-list">
+                  {agentWallet.executions.slice(0, 5).map((ex) => (
+                    <div key={ex.id} className="agent-ledger-row">
+                      <span>
+                        <strong>{ex.displayName}</strong> · {ex.outputSummary}
+                      </span>
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
+                        <span style={{ color: "var(--ink-muted)" }}>{ex.status}</span>
+                        {ex.explorerUrl && (
+                          <a
+                            href={ex.explorerUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                          >
+                            Explorer
+                          </a>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+      {/* Liquid Glass Technical Proof Modal (morphs into compact Anchored modal after signing) */}
           <GlassModal
             open={proofModalOpen}
             onClose={() => {

@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveSolanaIdentity } from "@voucha/core";
+import type { VouchaAuditResult } from "@voucha/core";
+import { resolveSolanaIdentityWithRegistry } from "@/lib/kol-registry";
+import {
+  executeAutonomousMemoAnchor,
+  listAgentMandates,
+  loadScopedAgentKeypair,
+  recordAgentExecution,
+  revokeAgentMandate,
+} from "@/lib/agent-wallet";
 import { resolveWalletAudit } from "@/lib/showcase";
 import { escapeHtml, telegramApiCall, verdictBadge } from "@/lib/telegram";
 import {
@@ -14,9 +22,10 @@ const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://voucha.incepture.
 );
 
 /**
- * Proactive 24/7 Watchlist Guardian check endpoint.
- * Re-audits all watched wallets via CoinGecko API and pushes Telegram alerts
- * whenever a trader's veracity degrades or real profit share drops by >= 15%.
+ * Proactive 24/7 Watchlist & Mandate Guardian check endpoint.
+ * Re-audits all watched wallets and active autonomous mandates via CoinGecko API:
+ * - Pushes private Telegram alerts when a watched trader degrades
+ * - Autonomously revokes active copy-trade mandates on degradation and anchors a revocation receipt onchain
  */
 export async function POST(request: NextRequest) {
   const host = request.headers.get("host") ?? "";
@@ -29,32 +38,104 @@ export async function POST(request: NextRequest) {
   }
 
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const watched = await listAllWatchedWallets();
-  if (watched.length === 0) {
-    return NextResponse.json({ ok: true, checked: 0, alertsSent: 0 });
+  const [watched, allMandates] = await Promise.all([
+    listAllWatchedWallets(),
+    listAgentMandates(),
+  ]);
+  const activeMandates = allMandates.filter((m) => m.status === "ACTIVE");
+
+  const uniqueWallets = Array.from(
+    new Set([
+      ...watched.map((w) => w.walletAddress),
+      ...activeMandates.map((m) => m.walletAddress),
+    ]),
+  );
+
+  if (uniqueWallets.length === 0) {
+    return NextResponse.json({
+      ok: true,
+      checked: 0,
+      subscriptions: 0,
+      alertsSent: 0,
+      mandatesRevoked: 0,
+    });
   }
 
-  // Deduplicate wallets so we only audit each unique Solana address once per cycle
-  const uniqueWallets = Array.from(new Set(watched.map((w) => w.walletAddress)));
   const freshAudits = new Map<
     string,
-    { verdict: Awaited<ReturnType<typeof resolveWalletAudit>>["audit"]["verdict"]; orpr: number; displayName: string; topFlag: string | null }
+    { audit: VouchaAuditResult; displayName: string }
   >();
 
   for (const wallet of uniqueWallets) {
     try {
       const { audit, mode } = await resolveWalletAudit(wallet, 5);
-      const identity = await resolveSolanaIdentity(wallet, {
+      const identity = await resolveSolanaIdentityWithRegistry(wallet, {
         skipRemoteLookup: mode === "showcase",
       });
-      freshAudits.set(wallet, {
-        verdict: audit.verdict,
-        orpr: audit.organic_profit_ratio,
-        displayName: identity.displayName,
-        topFlag: audit.flags[0]?.code ?? null,
-      });
+      freshAudits.set(wallet, { audit, displayName: identity.displayName });
     } catch {
       // Skip transient RPC/API failure for this wallet
+    }
+  }
+
+  // Autonomous Action: revoke any active mandate whose trader degraded
+  let mandatesRevoked = 0;
+  const revokedWalletSet = new Set<string>();
+  const hasAgentKeypair = Boolean(loadScopedAgentKeypair());
+
+  for (const mandate of activeMandates) {
+    if (!mandate.autoRevokeOnDegrade) continue;
+    const fresh = freshAudits.get(mandate.walletAddress);
+    if (!fresh) continue;
+
+    const degraded =
+      fresh.audit.copy_trade_gate !== "ALLOW" ||
+      hasVerdictDegraded({
+        prevVerdict: mandate.lastVerdict,
+        nextVerdict: fresh.audit.verdict,
+        prevOrpr: mandate.lastOrpr,
+        nextOrpr: fresh.audit.organic_profit_ratio,
+      });
+
+    if (degraded) {
+      const reason = `Auto-revoked by Voucha Guardian: trader degraded to ${fresh.audit.verdict} (${(fresh.audit.organic_profit_ratio * 100).toFixed(1)}% real profit share).`;
+      let revTxSig: string | undefined;
+      if (hasAgentKeypair) {
+        try {
+          const rec = await executeAutonomousMemoAnchor({
+            audit: fresh.audit,
+            displayName: fresh.displayName,
+            actionType: "MANDATE_AUTO_REVOKE",
+            reason,
+          });
+          revTxSig = rec.txSignature;
+        } catch {
+          await recordAgentExecution({
+            actionType: "MANDATE_AUTO_REVOKE",
+            walletAddress: mandate.walletAddress,
+            displayName: fresh.displayName,
+            verdict: fresh.audit.verdict,
+            solAmount: 0,
+            outputSummary: "Mandate auto-revoked — 0 SOL risked",
+            status: "CONFIRMED",
+            reason,
+          });
+        }
+      } else {
+        await recordAgentExecution({
+          actionType: "MANDATE_AUTO_REVOKE",
+          walletAddress: mandate.walletAddress,
+          displayName: fresh.displayName,
+          verdict: fresh.audit.verdict,
+          solAmount: 0,
+          outputSummary: "Mandate auto-revoked — 0 SOL risked",
+          status: "CONFIRMED",
+          reason,
+        });
+      }
+      await revokeAgentMandate(mandate.walletAddress, reason, revTxSig);
+      revokedWalletSet.add(mandate.walletAddress);
+      mandatesRevoked += 1;
     }
   }
 
@@ -65,22 +146,26 @@ export async function POST(request: NextRequest) {
 
     const degraded = hasVerdictDegraded({
       prevVerdict: entry.lastVerdict,
-      nextVerdict: fresh.verdict,
+      nextVerdict: fresh.audit.verdict,
       prevOrpr: entry.lastOrpr,
-      nextOrpr: fresh.orpr,
+      nextOrpr: fresh.audit.organic_profit_ratio,
     });
 
     if (degraded && token) {
       const prevBadge = verdictBadge(entry.lastVerdict);
-      const nextBadge = verdictBadge(fresh.verdict);
+      const nextBadge = verdictBadge(fresh.audit.verdict);
       const proofUrl = `${SITE_URL}/app?wallet=${encodeURIComponent(entry.walletAddress)}`;
+      const wasRevoked = revokedWalletSet.has(entry.walletAddress);
       const html = [
         `🚨 <b>Voucha Watchlist Alert — ${escapeHtml(fresh.displayName)}</b>`,
         "",
         `• <b>Status Changed:</b> ${prevBadge.emoji} ${escapeHtml(prevBadge.shortLabel)} → ${nextBadge.emoji} <b>${escapeHtml(nextBadge.label)}</b>`,
-        `• <b>Real Profit Share:</b> ${(entry.lastOrpr * 100).toFixed(1)}% → <b>${(fresh.orpr * 100).toFixed(1)}%</b>`,
+        `• <b>Real Profit Share:</b> ${(entry.lastOrpr * 100).toFixed(1)}% → <b>${(fresh.audit.organic_profit_ratio * 100).toFixed(1)}%</b>`,
+        ...(wasRevoked
+          ? [`• <b>Autonomous Action:</b> Copy-trade mandate auto-revoked (0 SOL risked).`]
+          : []),
         "",
-        `<i>Review before your copy-bot mirrors any further trades · Data by CoinGecko API</i>`,
+        `<i>Review before mirroring any further trades · Data by CoinGecko API</i>`,
       ].join("\n");
 
       try {
@@ -102,8 +187,8 @@ export async function POST(request: NextRequest) {
     await updateWatchedWalletSnapshot({
       chatId: entry.chatId,
       walletAddress: entry.walletAddress,
-      verdict: fresh.verdict,
-      orpr: fresh.orpr,
+      verdict: fresh.audit.verdict,
+      orpr: fresh.audit.organic_profit_ratio,
     });
   }
 
@@ -112,5 +197,6 @@ export async function POST(request: NextRequest) {
     checked: uniqueWallets.length,
     subscriptions: watched.length,
     alertsSent,
+    mandatesRevoked,
   });
 }
