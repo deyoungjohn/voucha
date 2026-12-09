@@ -1,5 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  AGENT_SESSION_COOKIE,
+  BETA_MAX_SOL_ALLOWANCE,
+  getUserAgentSettings,
+  hasConnectedPersistentIdentity,
+} from "@/lib/agent-settings";
+import {
   resolveSolanaIdentityWithRegistry,
   resolveWalletFromTextOrRegistry,
 } from "@/lib/kol-registry";
@@ -18,6 +24,21 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const userId = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
+  if (!userId || !userId.startsWith("usr_")) {
+    return NextResponse.json(
+      { error: "Sign in with Email / Passkey or connect @thevouchabot on Telegram first." },
+      { status: 401 },
+    );
+  }
+  const currentSettings = await getUserAgentSettings(userId);
+  if (!hasConnectedPersistentIdentity(currentSettings)) {
+    return NextResponse.json(
+      { error: "Sign in with Email / Passkey or connect @thevouchabot on Telegram first." },
+      { status: 401 },
+    );
+  }
+
   let body: {
     action?: "arm" | "revoke";
     walletAddress?: string;
@@ -61,11 +82,19 @@ export async function POST(request: NextRequest) {
     const identity = await resolveSolanaIdentityWithRegistry(wallet, {
       skipRemoteLookup: mode === "showcase",
     });
+    const maxPerTradeSol = Math.min(
+      BETA_MAX_SOL_ALLOWANCE,
+      Math.max(0.01, Number(body.maxPerTradeSol ?? 0.02) || 0.02),
+    );
+    const dailyCapSol = Math.min(
+      BETA_MAX_SOL_ALLOWANCE,
+      Math.max(maxPerTradeSol, Number(body.dailyCapSol ?? 0.05) || 0.05),
+    );
     const mandate = await upsertAgentMandate({
       walletAddress: wallet,
       displayName: identity.displayName,
-      maxPerTradeSol: Number(body.maxPerTradeSol ?? 0.005) || 0.005,
-      dailyCapSol: Number(body.dailyCapSol ?? 0.02) || 0.02,
+      maxPerTradeSol: Number(maxPerTradeSol.toFixed(2)),
+      dailyCapSol: Number(dailyCapSol.toFixed(2)),
       copyLatencySec: latencySec,
       autoRevokeOnDegrade: body.autoRevokeOnDegrade !== false,
       lastVerdict: audit.verdict,

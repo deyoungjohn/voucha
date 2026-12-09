@@ -797,7 +797,7 @@ export function VouchaDashboard() {
               <span className="voucha-wallet-pill-dot" data-configured={agentWallet.status.configured ? "true" : "false"} />
               <span>
                 {agentWallet.status.configured
-                  ? `${agentWallet.status.solBalance !== null ? `${agentWallet.status.solBalance.toFixed(3)} SOL` : "0.000 SOL"} · ${agentWallet.status.remainingDailySol.toFixed(2)}/${agentWallet.status.maxDailySol} SOL left · ${agentWallet.status.activeMandateCount} mandate${agentWallet.status.activeMandateCount === 1 ? "" : "s"}`
+                  ? `${agentWallet.status.solBalance !== null ? `${agentWallet.status.solBalance.toFixed(2)} SOL` : "0.00 SOL"} · ${agentWallet.status.remainingDailySol.toFixed(2)}/${agentWallet.status.maxDailySol} SOL left · ${agentWallet.status.activeMandateCount} mandate${agentWallet.status.activeMandateCount === 1 ? "" : "s"}`
                   : "Set up Agent Wallet (< 2 mins)"}
               </span>
               <span className="voucha-wallet-pill-cta">Settings →</span>

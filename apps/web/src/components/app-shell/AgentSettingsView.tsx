@@ -6,7 +6,7 @@ import { AppPageHeader } from "@/components/app-shell/AppPageHeader";
 import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
-import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
+import { BETA_MAX_SOL_CAP, SteppedSolAmountInput } from "@/components/SteppedSolAmountInput";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { MotionPagination } from "@/components/MotionPagination";
 import { PrivyOnboardingControl } from "@/components/app-shell/PrivyOnboardingControl";
@@ -17,13 +17,12 @@ import {
 
 type SettingsTabId = "setup" | "guardrails" | "alerts" | "audit";
 
-const FUND_AMOUNT_OPTIONS = [
-  { value: "0.02", label: "0.02 SOL" },
-  { value: "0.05", label: "0.05 SOL" },
-  { value: "0.1", label: "0.10 SOL" },
-] as const;
+const formatSol = (n: number | null | undefined): string => Number(n ?? 0).toFixed(2);
 
 interface AgentSettingsPayload {
+  authenticated?: boolean;
+  solUsdPrice?: number;
+  betaMaxSolAllowance?: number;
   settings: {
     userId: string;
     onboardingCompleted: boolean;
@@ -145,7 +144,7 @@ export function AgentSettingsView() {
   const [activeTab, setActiveTab] = useState<SettingsTabId>("setup");
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
   const [withdrawDest, setWithdrawDest] = useState("");
-  const [fundAmountSol, setFundAmountSol] = useState<string>("0.05");
+  const [fundAmountSol, setFundAmountSol] = useState<number>(0.05);
   const [mandatePage, setMandatePage] = useState(1);
   const [logPage, setLogPage] = useState(1);
 
@@ -315,7 +314,7 @@ export function AgentSettingsView() {
       setBanner({ kind: "err", text: "Create your isolated Solana vault first." });
       return;
     }
-    const numericAmount = Number(fundAmountSol) || 0.05;
+    const numericAmount = Math.min(BETA_MAX_SOL_CAP, Math.max(0.01, Number(fundAmountSol.toFixed(2)) || 0.05));
     setBusyAction("fund");
     setBanner(null);
     try {
@@ -326,7 +325,7 @@ export function AgentSettingsView() {
       await loadState();
       setBanner({
         kind: "ok",
-        text: `Funded ${numericAmount} SOL into your isolated agent vault. Tx confirmed (${shorten(result.signature, 8, 6)}).`,
+        text: `Funded ${formatSol(numericAmount)} SOL into your isolated agent vault. Tx confirmed (${shorten(result.signature, 8, 6)}).`,
       });
     } catch (err) {
       setBanner({
@@ -389,7 +388,7 @@ export function AgentSettingsView() {
       setWithdrawModalOpen(false);
       setBanner({
         kind: "ok",
-        text: `Withdrew ${json.withdrawal?.withdrawnSol ?? 0} SOL back to ${shorten(withdrawDest.trim())}.`,
+        text: `Withdrew ${formatSol(json.withdrawal?.withdrawnSol)} SOL back to ${shorten(withdrawDest.trim())}.`,
       });
     } catch (err) {
       setBanner({
@@ -467,6 +466,7 @@ export function AgentSettingsView() {
   }
 
   const { settings, wallet, privy } = data;
+  const solUsdPrice = data.solUsdPrice && data.solUsdPrice > 0 ? data.solUsdPrice : 180;
   const isActive = settings.delegationStatus === "ACTIVE";
   const isPaused = settings.delegationStatus === "PAUSED";
   const isPrivyConnected =
@@ -514,16 +514,18 @@ export function AgentSettingsView() {
         </div>
       )}
 
-      {/* PERSISTENCE IDENTITY GATE: Sign In (Privy) OR Telegram Bot */}
-      {!isIdentityConnected && (
-        <section className="card settings-auth-gate" role="region" aria-label="Sign in to persist settings">
-          <div className="settings-auth-gate-copy">
-            <div className="settings-auth-gate-title">Sign in or connect Telegram to save persistent settings</div>
-            <p className="settings-auth-gate-sub">
-              Your guardrails, copy-trade mandates, and execution mode are locked until tied to a real account. Choose one of the two supported identity methods:
-            </p>
-          </div>
-          <div className="settings-auth-gate-actions">
+      {/* HARD AUTH WALL: Zero interactive settings, activation, or persistence until signed in */}
+      {!isIdentityConnected ? (
+        <section className="card settings-auth-wall" role="region" aria-label="Sign in required">
+          <div className="settings-auth-wall-badge">Authentication Required</div>
+          <h2 className="settings-auth-wall-title">
+            Sign in or connect Telegram to configure your autonomous agent
+          </h2>
+          <p className="settings-auth-wall-sub">
+            Settings, vault activation, spending guardrails (up to {BETA_MAX_SOL_CAP.toFixed(2)} SOL beta cap), and copy mandates are locked behind your account so Voucha remembers you across sessions and devices.
+          </p>
+
+          <div className="settings-auth-wall-actions">
             <PrivyOnboardingControl
               onSynced={loadState}
               onBanner={setBanner}
@@ -545,9 +547,24 @@ export function AgentSettingsView() {
               </GlassButton>
             </a>
           </div>
-        </section>
-      )}
 
+          <div className="settings-auth-wall-features">
+            <div className="settings-auth-wall-feat">
+              <strong>Isolated Solana Vault</strong>
+              <span>Deposit custom SOL amounts (capped at 1.00 SOL for beta) with live USDC preview.</span>
+            </div>
+            <div className="settings-auth-wall-feat">
+              <strong>Hard Spend Guardrails</strong>
+              <span>Per-trade and 24-hour caps enforced server-side before any transaction signs.</span>
+            </div>
+            <div className="settings-auth-wall-feat">
+              <strong>1-Click Kill Switch</strong>
+              <span>Pause, revoke, or sweep your remaining SOL back to your main wallet anytime.</span>
+            </div>
+          </div>
+        </section>
+      ) : (
+      <>
       {/* COMPACT TRUST & KILL-SWITCH BAR */}
       <section className="card settings-trust-bar">
         <div className="settings-trust-top">
@@ -630,7 +647,7 @@ export function AgentSettingsView() {
           <div className="settings-metric-box">
             <div className="settings-metric-label">Vault Balance</div>
             <div className="settings-metric-value">
-              {wallet.solBalance !== null ? `${wallet.solBalance.toFixed(4)} SOL` : "0.0000 SOL"}
+              {`${formatSol(wallet.solBalance)} SOL`}
             </div>
             <div className="settings-metric-sub">
               {settings.connectedOwnerWallet
@@ -643,17 +660,29 @@ export function AgentSettingsView() {
             <div className="settings-meter-head">
               <div className="settings-metric-label">24-Hour Rolling Spend Meter</div>
               <div className="settings-metric-sub">
-                {wallet.spentLast24hSol.toFixed(4)} / {draftMaxDaily.toFixed(3)} SOL used
+                {formatSol(wallet.spentLast24hSol)} / {formatSol(draftMaxDaily)} SOL used
               </div>
             </div>
             <div className="settings-meter-track">
               <div className="settings-meter-fill" style={{ width: `${spendPct}%` }} />
             </div>
             <div className="settings-metric-sub">
-              Remaining today: {wallet.remainingDailySol.toFixed(4)} SOL · Per-trade ceiling:{" "}
-              {draftMaxPerTrade.toFixed(3)} SOL
+              Remaining today: {formatSol(wallet.remainingDailySol)} SOL · Per-trade ceiling:{" "}
+              {formatSol(draftMaxPerTrade)} SOL
             </div>
           </div>
+        </div>
+
+        <div className="settings-fund-panel">
+          <SteppedSolAmountInput
+            valueSol={fundAmountSol}
+            onChangeSol={setFundAmountSol}
+            solUsdPrice={solUsdPrice}
+            maxSol={BETA_MAX_SOL_CAP}
+            minSol={0.01}
+            disabled={busyAction !== null}
+            label="Custom Deposit Amount (SOL · Beta Cap 1.00 SOL)"
+          />
         </div>
 
         <div className="settings-kill-row">
@@ -661,20 +690,11 @@ export function AgentSettingsView() {
             <GlassButton
               variant="default"
               size="sm"
-              disabled={!wallet.publicKey || busyAction !== null}
+              disabled={!wallet.publicKey || busyAction !== null || fundAmountSol <= 0}
               onClick={handleFundFromPhantom}
             >
-              {busyAction === "fund" ? "Funding..." : `Fund ${fundAmountSol} SOL`}
+              {busyAction === "fund" ? "Funding..." : `Fund ${formatSol(fundAmountSol)} SOL`}
             </GlassButton>
-            <div className="settings-fund-select">
-              <GlassSelect
-                ariaLabel="Deposit amount"
-                disabled={!isIdentityConnected}
-                value={fundAmountSol}
-                options={FUND_AMOUNT_OPTIONS}
-                onValueChange={(val) => setFundAmountSol(val)}
-              />
-            </div>
             <GlassButton
               variant="default"
               size="sm"
@@ -909,14 +929,14 @@ export function AgentSettingsView() {
 
             <div className="settings-control-stack">
               <GlassRangeSlider
-                label="Max Trade Size (SOL)"
-                valueLabel={`${draftMaxPerTrade.toFixed(3)} SOL`}
-                min={0.005}
-                max={0.1}
-                step={0.005}
-                value={draftMaxPerTrade}
+                label="Max Trade Size (Beta Cap 1.00 SOL)"
+                valueLabel={`${formatSol(draftMaxPerTrade)} SOL (≈ $${(draftMaxPerTrade * solUsdPrice).toFixed(2)})`}
+                min={0.01}
+                max={BETA_MAX_SOL_CAP}
+                step={0.01}
+                value={Math.min(BETA_MAX_SOL_CAP, draftMaxPerTrade)}
                 onChange={(val) => {
-                  const rounded = Number(val.toFixed(3));
+                  const rounded = Number(Math.min(BETA_MAX_SOL_CAP, val).toFixed(2));
                   setDraftMaxPerTrade(rounded);
                   scheduleSliderPatch("maxPerTradeSol", {
                     guardrails: { maxPerTradeSol: rounded },
@@ -925,14 +945,14 @@ export function AgentSettingsView() {
               />
 
               <GlassRangeSlider
-                label="24-Hour Rolling Budget Cap (SOL)"
-                valueLabel={`${draftMaxDaily.toFixed(3)} SOL`}
+                label="24-Hour Rolling Budget Cap (Beta Cap 1.00 SOL)"
+                valueLabel={`${formatSol(draftMaxDaily)} SOL (≈ $${(draftMaxDaily * solUsdPrice).toFixed(2)})`}
                 min={0.01}
-                max={0.25}
+                max={BETA_MAX_SOL_CAP}
                 step={0.01}
-                value={draftMaxDaily}
+                value={Math.min(BETA_MAX_SOL_CAP, draftMaxDaily)}
                 onChange={(val) => {
-                  const rounded = Number(val.toFixed(3));
+                  const rounded = Number(Math.min(BETA_MAX_SOL_CAP, val).toFixed(2));
                   setDraftMaxDaily(rounded);
                   scheduleSliderPatch("maxDailySol", {
                     guardrails: { maxDailySol: rounded },
@@ -1291,7 +1311,7 @@ export function AgentSettingsView() {
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
           <p style={{ color: "var(--muted)", fontSize: "13px", margin: 0 }}>
-            Sweep your remaining vault balance ({wallet.solBalance?.toFixed(4) ?? "0.0000"} SOL minus network fee) back to your main Solana wallet.
+            Sweep your remaining vault balance ({formatSol(wallet.solBalance)} SOL minus network fee) back to your main Solana wallet.
           </p>
           <input
             type="text"
@@ -1315,6 +1335,8 @@ export function AgentSettingsView() {
           </div>
         </div>
       </GlassModal>
+      </>
+      )}
     </div>
   );
 }
