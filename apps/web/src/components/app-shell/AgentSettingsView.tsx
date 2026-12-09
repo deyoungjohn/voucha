@@ -8,6 +8,7 @@ import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { MotionPagination } from "@/components/MotionPagination";
+import { PrivyOnboardingControl } from "@/components/app-shell/PrivyOnboardingControl";
 import {
   connectBrowserSolanaWallet,
   fundAgentVaultFromBrowserWallet,
@@ -475,6 +476,7 @@ export function AgentSettingsView() {
                 Create an isolated, encrypted Solana vault just for your agent—or connect Phantom/Solflare for 1-click deposits.
               </p>
               <div className="settings-step-actions">
+                <PrivyOnboardingControl onSynced={loadState} onBanner={setBanner} />
                 <GlassButton
                   variant={wallet.configured ? "default" : "primary"}
                   size="sm"
@@ -655,7 +657,9 @@ export function AgentSettingsView() {
             </div>
           </div>
 
-          <div className="settings-mode-toggle">
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "8px" }}>
+            <PrivyOnboardingControl onSynced={loadState} onBanner={setBanner} />
+            <div className="settings-mode-toggle">
             <button
               type="button"
               className={`settings-mode-btn ${settings.executionMode === "paper" ? "is-active" : ""}`}
@@ -674,6 +678,7 @@ export function AgentSettingsView() {
             >
               Live Mainnet
             </button>
+            </div>
           </div>
         </div>
 

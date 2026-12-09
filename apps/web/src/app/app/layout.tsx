@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import type { Metadata } from "next";
 import { AppSidebar, MobileAppNav } from "@/components/app-shell/AppSidebar";
 import { SIDEBAR_COOKIE } from "@/components/app-shell/sidebar-cookie";
+import { PrivyClientProvider } from "@/components/PrivyClientProvider";
 
 export const metadata: Metadata = {
   title: "Voucha — Solana Veracity Terminal",
@@ -12,16 +13,19 @@ export const metadata: Metadata = {
 export default function AppSectionLayout({ children }: { children: React.ReactNode }) {
   const cookieStore = cookies();
   const initialCollapsed = cookieStore.get(SIDEBAR_COOKIE)?.value === "collapsed";
+  const privyAppId = process.env.NEXT_PUBLIC_PRIVY_APP_ID?.trim() || "";
 
   return (
-    <div className="shell-root">
-      <AppSidebar initialCollapsed={initialCollapsed} />
-      <div className="shell-main-col">
-        <MobileAppNav />
-        <div className="shell-content-frame">
-          <main className="shell-main">{children}</main>
+    <PrivyClientProvider appId={privyAppId}>
+      <div className="shell-root">
+        <AppSidebar initialCollapsed={initialCollapsed} />
+        <div className="shell-main-col">
+          <MobileAppNav />
+          <div className="shell-content-frame">
+            <main className="shell-main">{children}</main>
+          </div>
         </div>
       </div>
-    </div>
+    </PrivyClientProvider>
   );
 }
