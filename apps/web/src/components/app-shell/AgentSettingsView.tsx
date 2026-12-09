@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AppPageHeader } from "@/components/app-shell/AppPageHeader";
 import { GlassButton } from "@/components/liquid-glass/GlassButton";
 import { GlassModal } from "@/components/liquid-glass/GlassModal";
 import { GlassRangeSlider } from "@/components/liquid-glass/GlassRangeSlider";
+import { GlassSelect } from "@/components/liquid-glass/GlassSelect";
 import { GlassSwitch } from "@/components/liquid-glass/GlassSwitch";
 import { MotionPagination } from "@/components/MotionPagination";
 import { PrivyOnboardingControl } from "@/components/app-shell/PrivyOnboardingControl";
@@ -13,6 +14,14 @@ import {
   connectBrowserSolanaWallet,
   fundAgentVaultFromBrowserWallet,
 } from "@/lib/solana-wallet-anchor";
+
+type SettingsTabId = "setup" | "guardrails" | "alerts" | "audit";
+
+const FUND_AMOUNT_OPTIONS = [
+  { value: "0.02", label: "0.02 SOL" },
+  { value: "0.05", label: "0.05 SOL" },
+  { value: "0.1", label: "0.10 SOL" },
+] as const;
 
 interface AgentSettingsPayload {
   settings: {
@@ -133,12 +142,26 @@ export function AgentSettingsView() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
-  const [showWizard, setShowWizard] = useState(false);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>("setup");
   const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
   const [withdrawDest, setWithdrawDest] = useState("");
-  const [fundAmountSol, setFundAmountSol] = useState(0.05);
+  const [fundAmountSol, setFundAmountSol] = useState<string>("0.05");
   const [mandatePage, setMandatePage] = useState(1);
   const [logPage, setLogPage] = useState(1);
+
+  // Local optimistic slider drafts so dragging is 60fps smooth and never snaps back
+  const [draftMaxPerTrade, setDraftMaxPerTrade] = useState<number>(0.02);
+  const [draftMaxDaily, setDraftMaxDaily] = useState<number>(0.05);
+  const [draftMinOrganic, setDraftMinOrganic] = useState<number>(70);
+
+  const sliderTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const patchSeqRef = useRef<number>(0);
+
+  const syncDraftsFromPayload = useCallback((json: AgentSettingsPayload) => {
+    setDraftMaxPerTrade(json.settings.guardrails.maxPerTradeSol);
+    setDraftMaxDaily(json.settings.guardrails.maxDailySol);
+    setDraftMinOrganic(json.settings.veracityRules.minOrganicProfitPct);
+  }, []);
 
   const loadState = useCallback(async () => {
     try {
@@ -146,9 +169,7 @@ export function AgentSettingsView() {
       if (!res.ok) throw new Error("Could not load agent settings.");
       const json = (await res.json()) as AgentSettingsPayload;
       setData(json);
-      if (json.settings.delegationStatus === "NOT_CONFIGURED") {
-        setShowWizard(true);
-      }
+      syncDraftsFromPayload(json);
       if (json.settings.connectedOwnerWallet && !withdrawDest) {
         setWithdrawDest(json.settings.connectedOwnerWallet);
       }
@@ -160,34 +181,68 @@ export function AgentSettingsView() {
     } finally {
       setLoading(false);
     }
-  }, [withdrawDest]);
+  }, [withdrawDest, syncDraftsFromPayload]);
 
   useEffect(() => {
     void loadState();
   }, [loadState]);
 
-  const patchSettings = async (patch: Record<string, unknown>, toast?: string) => {
-    setSaving(true);
-    setBanner(null);
-    try {
-      const res = await fetch("/api/v1/agent/settings", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(patch),
-      });
-      const json = (await res.json()) as AgentSettingsPayload & { error?: string };
-      if (!res.ok) throw new Error(json.error ?? "Failed to save settings.");
-      setData(json);
-      if (toast) setBanner({ kind: "ok", text: toast });
-    } catch (err) {
-      setBanner({
-        kind: "err",
-        text: err instanceof Error ? err.message : "Could not update settings.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
+  useEffect(() => {
+    const timers = sliderTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  const patchSettings = useCallback(
+    async (patch: Record<string, unknown>, toast?: string, syncSliders = true) => {
+      const seq = ++patchSeqRef.current;
+      setSaving(true);
+      setBanner(null);
+      try {
+        const res = await fetch("/api/v1/agent/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        const json = (await res.json()) as AgentSettingsPayload & { error?: string };
+        if (!res.ok) throw new Error(json.error ?? "Failed to save settings.");
+        // Only apply latest response so older in-flight PATCHes never snap UI backwards
+        if (seq === patchSeqRef.current) {
+          setData(json);
+          if (syncSliders) {
+            syncDraftsFromPayload(json);
+          }
+          if (toast) setBanner({ kind: "ok", text: toast });
+        }
+      } catch (err) {
+        if (seq === patchSeqRef.current) {
+          setBanner({
+            kind: "err",
+            text: err instanceof Error ? err.message : "Could not update settings.",
+          });
+        }
+      } finally {
+        if (seq === patchSeqRef.current) {
+          setSaving(false);
+        }
+      }
+    },
+    [syncDraftsFromPayload],
+  );
+
+  const scheduleSliderPatch = useCallback(
+    (key: string, patch: Record<string, unknown>) => {
+      if (sliderTimersRef.current[key]) {
+        clearTimeout(sliderTimersRef.current[key]);
+      }
+      sliderTimersRef.current[key] = setTimeout(() => {
+        delete sliderTimersRef.current[key];
+        void patchSettings(patch, undefined, false);
+      }, 450);
+    },
+    [patchSettings],
+  );
 
   const handleProvisionVault = async (opts?: {
     preset?: "conservative" | "balanced" | "custom";
@@ -217,7 +272,7 @@ export function AgentSettingsView() {
       };
       if (!res.ok) throw new Error(json.error ?? "Failed to provision agent wallet.");
       setData(json);
-      setShowWizard(false);
+      syncDraftsFromPayload(json);
       setBanner({
         kind: "ok",
         text: json.newlyCreated
@@ -260,17 +315,18 @@ export function AgentSettingsView() {
       setBanner({ kind: "err", text: "Create your isolated Solana vault first." });
       return;
     }
+    const numericAmount = Number(fundAmountSol) || 0.05;
     setBusyAction("fund");
     setBanner(null);
     try {
       const result = await fundAgentVaultFromBrowserWallet({
         destinationAddress: dest,
-        amountSol: fundAmountSol,
+        amountSol: numericAmount,
       });
       await loadState();
       setBanner({
         kind: "ok",
-        text: `Funded ${fundAmountSol} SOL into your isolated agent vault. Tx confirmed (${shorten(result.signature, 8, 6)}).`,
+        text: `Funded ${numericAmount} SOL into your isolated agent vault. Tx confirmed (${shorten(result.signature, 8, 6)}).`,
       });
     } catch (err) {
       setBanner({
@@ -294,6 +350,7 @@ export function AgentSettingsView() {
       const json = (await res.json()) as AgentSettingsPayload & { error?: string };
       if (!res.ok) throw new Error(json.error ?? "Action failed.");
       setData(json);
+      syncDraftsFromPayload(json);
       setBanner({
         kind: "ok",
         text:
@@ -384,9 +441,9 @@ export function AgentSettingsView() {
 
   const spendPct = useMemo(() => {
     if (!data) return 0;
-    const max = data.wallet.maxDailySol || 0.05;
+    const max = draftMaxDaily || data.wallet.maxDailySol || 0.05;
     return Math.min(100, Math.round((data.wallet.spentLast24hSol / max) * 100));
-  }, [data]);
+  }, [data, draftMaxDaily]);
 
   const mandates = data?.mandates ?? [];
   const executions = data?.executions ?? [];
@@ -413,20 +470,21 @@ export function AgentSettingsView() {
   const isActive = settings.delegationStatus === "ACTIVE";
   const isPaused = settings.delegationStatus === "PAUSED";
 
+  const tabs: Array<{ id: SettingsTabId; label: string; count?: number }> = [
+    { id: "setup", label: "Setup" },
+    { id: "guardrails", label: "Guardrails" },
+    { id: "alerts", label: "Alerts", count: mandates.length },
+    { id: "audit", label: "Audit Log", count: executions.length },
+  ];
+
   return (
-    <div className="app-content-container">
+    <div className="app-content-container settings-page-wrap">
       <AppPageHeader
         title="Agent Settings & Permissions"
         description="Configure Voucha to research, monitor, decide, and act within hard Solana guardrails—zero CLI required."
         action={
-          <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-            <GlassButton
-              variant="default"
-              size="sm"
-              onClick={() => setShowWizard((v) => !v)}
-            >
-              {showWizard ? "Hide Quick Setup" : "2-Min Guided Setup"}
-            </GlassButton>
+          <div className="settings-header-actions">
+            {saving && <span className="settings-saving-tag">Saving…</span>}
             <Link href="/app">
               <GlassButton variant="primary" size="sm">
                 Open Voucha Agent
@@ -440,7 +498,7 @@ export function AgentSettingsView() {
         <div
           className={`settings-banner ${banner.kind === "err" ? "settings-banner-err" : "settings-banner-ok"}`}
         >
-          <span>{banner.text}</span>
+          <span className="settings-banner-text">{banner.text}</span>
           <button
             type="button"
             className="settings-banner-close"
@@ -452,9 +510,201 @@ export function AgentSettingsView() {
         </div>
       )}
 
-      {/* GUIDED <2-MINUTE NORMIE ONBOARDING FLOW */}
-      {showWizard && (
-        <section className="card settings-wizard-card">
+      {/* COMPACT TRUST & KILL-SWITCH BAR */}
+      <section className="card settings-trust-bar">
+        <div className="settings-trust-top">
+          <div className="settings-trust-identity">
+            <div className="settings-trust-badges">
+              <span
+                className={`settings-status-badge ${
+                  isActive ? "is-active" : isPaused ? "is-paused" : "is-revoked"
+                }`}
+              >
+                {formatStatusLabel(settings.delegationStatus)}
+              </span>
+              <span className="settings-pill">{privy.providerLabel}</span>
+              <span className="settings-pill">
+                {wallet.network === "solana-devnet" ? "Solana Devnet" : "Solana Mainnet"}
+              </span>
+              <span className="settings-expiry-text">
+                {formatExpiryCountdown(settings.guardrails.expiresAtIso)}
+              </span>
+            </div>
+
+            <div className="settings-wallet-address-row">
+              {wallet.publicKey ? (
+                <>
+                  <span className="settings-wallet-key">{shorten(wallet.publicKey, 10, 8)}</span>
+                  <button
+                    type="button"
+                    className="settings-inline-btn"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(wallet.publicKey ?? "");
+                      setCopiedKey(true);
+                      setTimeout(() => setCopiedKey(false), 1800);
+                    }}
+                  >
+                    {copiedKey ? "Copied" : "Copy"}
+                  </button>
+                  <a
+                    href={`https://solscan.io/account/${wallet.publicKey}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="settings-inline-btn"
+                  >
+                    Solscan
+                  </a>
+                </>
+              ) : (
+                <span style={{ color: "var(--muted)", fontSize: "13px" }}>
+                  No agent vault provisioned yet — set up your wallet below.
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="settings-trust-right">
+            <PrivyOnboardingControl onSynced={loadState} onBanner={setBanner} />
+            <div className="settings-mode-toggle">
+              <button
+                type="button"
+                className={`settings-mode-btn ${settings.executionMode === "paper" ? "is-active" : ""}`}
+                onClick={() =>
+                  patchSettings({ executionMode: "paper" }, "Paper / Simulation Mode enabled (0 SOL risked).")
+                }
+              >
+                Paper Mode
+              </button>
+              <button
+                type="button"
+                className={`settings-mode-btn ${settings.executionMode === "live" ? "is-active" : ""}`}
+                onClick={() =>
+                  patchSettings({ executionMode: "live" }, "Live Mainnet Execution enabled.")
+                }
+              >
+                Live Mainnet
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-telemetry-grid">
+          <div className="settings-metric-box">
+            <div className="settings-metric-label">Vault Balance</div>
+            <div className="settings-metric-value">
+              {wallet.solBalance !== null ? `${wallet.solBalance.toFixed(4)} SOL` : "0.0000 SOL"}
+            </div>
+            <div className="settings-metric-sub">
+              {settings.connectedOwnerWallet
+                ? `Owner: ${shorten(settings.connectedOwnerWallet)}`
+                : "Deposit SOL or run Paper Mode"}
+            </div>
+          </div>
+
+          <div className="settings-metric-box settings-metric-wide">
+            <div className="settings-meter-head">
+              <div className="settings-metric-label">24-Hour Rolling Spend Meter</div>
+              <div className="settings-metric-sub">
+                {wallet.spentLast24hSol.toFixed(4)} / {draftMaxDaily.toFixed(3)} SOL used
+              </div>
+            </div>
+            <div className="settings-meter-track">
+              <div className="settings-meter-fill" style={{ width: `${spendPct}%` }} />
+            </div>
+            <div className="settings-metric-sub">
+              Remaining today: {wallet.remainingDailySol.toFixed(4)} SOL · Per-trade ceiling:{" "}
+              {draftMaxPerTrade.toFixed(3)} SOL
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-kill-row">
+          <div className="settings-kill-group">
+            <GlassButton
+              variant="default"
+              size="sm"
+              disabled={!wallet.publicKey || busyAction !== null}
+              onClick={handleFundFromPhantom}
+            >
+              {busyAction === "fund" ? "Funding..." : `Fund ${fundAmountSol} SOL`}
+            </GlassButton>
+            <div className="settings-fund-select">
+              <GlassSelect
+                ariaLabel="Deposit amount"
+                value={fundAmountSol}
+                options={FUND_AMOUNT_OPTIONS}
+                onValueChange={(val) => setFundAmountSol(val)}
+              />
+            </div>
+            <GlassButton
+              variant="default"
+              size="sm"
+              disabled={!wallet.publicKey || busyAction !== null}
+              onClick={() => setWithdrawModalOpen(true)}
+            >
+              Withdraw All SOL
+            </GlassButton>
+          </div>
+
+          <div className="settings-kill-group">
+            {isActive ? (
+              <GlassButton
+                variant="default"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() => handleDelegationAction("pause")}
+              >
+                Pause Agent
+              </GlassButton>
+            ) : (
+              <GlassButton
+                variant="primary"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  wallet.configured ? handleDelegationAction("resume") : handleProvisionVault()
+                }
+              >
+                {wallet.configured ? "Resume Agent" : "Activate Agent"}
+              </GlassButton>
+            )}
+            <button
+              type="button"
+              className="settings-danger-btn"
+              disabled={busyAction !== null || settings.delegationStatus === "REVOKED"}
+              onClick={() => handleDelegationAction("revoke")}
+            >
+              Revoke Signer
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* HORIZONTAL MOBILE-RESPONSIVE SETTINGS TABS */}
+      <nav className="settings-tabs-bar" role="tablist" aria-label="Agent settings sections">
+        {tabs.map((tab) => {
+          const selected = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              className={`settings-tab-btn ${selected ? "is-active" : ""}`}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              <span>{tab.label}</span>
+              {typeof tab.count === "number" && (
+                <span className="settings-tab-count">{tab.count}</span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* TAB 1: SETUP & WALLET */}
+      {activeTab === "setup" && (
+        <section className="card settings-wizard-card" role="tabpanel">
           <div className="settings-section-head">
             <div>
               <h2 className="settings-section-title">Set Up Your Autonomous Agent in Under 2 Minutes</h2>
@@ -604,551 +854,395 @@ export function AgentSettingsView() {
         </section>
       )}
 
-      {/* SECTION 1: AGENT WALLET & STATUS HEADER (TRUST BAR) */}
-      <section className="card settings-trust-bar">
-        <div className="settings-trust-top">
-          <div className="settings-trust-identity">
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-              <span
-                className={`settings-status-badge ${
-                  isActive ? "is-active" : isPaused ? "is-paused" : "is-revoked"
-                }`}
-              >
-                {formatStatusLabel(settings.delegationStatus)}
-              </span>
-              <span className="settings-pill">{privy.providerLabel}</span>
-              <span className="settings-pill">
-                {wallet.network === "solana-devnet" ? "Solana Devnet" : "Solana Mainnet"}
-              </span>
-              <span className="settings-expiry-text">
-                {formatExpiryCountdown(settings.guardrails.expiresAtIso)}
-              </span>
+      {/* TAB 2: GUARDRAILS & VERACITY RULES */}
+      {activeTab === "guardrails" && (
+        <div className="settings-two-col" role="tabpanel">
+          <section className="card settings-panel">
+            <div className="settings-section-head">
+              <div>
+                <h2 className="settings-section-title">Spending & Execution Guardrails</h2>
+                <p className="settings-section-sub">
+                  Enforced server-side before any transaction is built or signed.
+                </p>
+              </div>
+              {saving && <span className="settings-saving-tag">Saving…</span>}
             </div>
 
-            <div className="settings-wallet-address-row">
-              {wallet.publicKey ? (
-                <>
-                  <span className="settings-wallet-key">{wallet.publicKey}</span>
-                  <button
-                    type="button"
-                    className="settings-inline-btn"
-                    onClick={() => {
-                      void navigator.clipboard.writeText(wallet.publicKey ?? "");
-                      setCopiedKey(true);
-                      setTimeout(() => setCopiedKey(false), 1800);
-                    }}
-                  >
-                    {copiedKey ? "Copied" : "Copy"}
-                  </button>
-                  <a
-                    href={`https://solscan.io/account/${wallet.publicKey}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="settings-inline-btn"
-                  >
-                    Solscan
-                  </a>
-                </>
-              ) : (
-                <span style={{ color: "var(--muted)", fontSize: "13px" }}>
-                  No agent vault provisioned yet — click &ldquo;Create Isolated Solana Vault&rdquo; above.
-                </span>
-              )}
-            </div>
-          </div>
+            <div className="settings-control-stack">
+              <GlassRangeSlider
+                label="Max Trade Size (SOL)"
+                valueLabel={`${draftMaxPerTrade.toFixed(3)} SOL`}
+                min={0.005}
+                max={0.1}
+                step={0.005}
+                value={draftMaxPerTrade}
+                onChange={(val) => {
+                  const rounded = Number(val.toFixed(3));
+                  setDraftMaxPerTrade(rounded);
+                  scheduleSliderPatch("maxPerTradeSol", {
+                    guardrails: { maxPerTradeSol: rounded },
+                  });
+                }}
+              />
 
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "8px" }}>
-            <PrivyOnboardingControl onSynced={loadState} onBanner={setBanner} />
-            <div className="settings-mode-toggle">
-            <button
-              type="button"
-              className={`settings-mode-btn ${settings.executionMode === "paper" ? "is-active" : ""}`}
-              onClick={() =>
-                patchSettings({ executionMode: "paper" }, "Paper / Simulation Mode enabled (0 SOL risked).")
-              }
-            >
-              Paper Mode
-            </button>
-            <button
-              type="button"
-              className={`settings-mode-btn ${settings.executionMode === "live" ? "is-active" : ""}`}
-              onClick={() =>
-                patchSettings({ executionMode: "live" }, "Live Mainnet Execution enabled.")
-              }
-            >
-              Live Mainnet
-            </button>
-            </div>
-          </div>
-        </div>
+              <GlassRangeSlider
+                label="24-Hour Rolling Budget Cap (SOL)"
+                valueLabel={`${draftMaxDaily.toFixed(3)} SOL`}
+                min={0.01}
+                max={0.25}
+                step={0.01}
+                value={draftMaxDaily}
+                onChange={(val) => {
+                  const rounded = Number(val.toFixed(3));
+                  setDraftMaxDaily(rounded);
+                  scheduleSliderPatch("maxDailySol", {
+                    guardrails: { maxDailySol: rounded },
+                  });
+                }}
+              />
 
-        <div className="settings-telemetry-grid">
-          <div className="settings-metric-box">
-            <div className="settings-metric-label">Vault Balance</div>
-            <div className="settings-metric-value">
-              {wallet.solBalance !== null ? `${wallet.solBalance.toFixed(4)} SOL` : "0.0000 SOL"}
-            </div>
-            <div className="settings-metric-sub">
-              {settings.connectedOwnerWallet
-                ? `Owner: ${shorten(settings.connectedOwnerWallet)}`
-                : "Deposit SOL or run Paper Mode"}
-            </div>
-          </div>
+              <div className="settings-pill-group">
+                <div className="settings-control-label">Max Slippage Ceiling</div>
+                <div className="settings-pill-row">
+                  {[50, 100, 150, 300].map((bps) => (
+                    <button
+                      key={bps}
+                      type="button"
+                      className={`settings-choice-pill ${
+                        settings.guardrails.maxSlippageBps === bps ? "is-selected" : ""
+                      }`}
+                      onClick={() => void patchSettings({ guardrails: { maxSlippageBps: bps } })}
+                    >
+                      {(bps / 100).toFixed(1)}%
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-          <div className="settings-metric-box settings-metric-wide">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
-              <div className="settings-metric-label">24-Hour Rolling Spend Meter</div>
-              <div className="settings-metric-sub">
-                {wallet.spentLast24hSol.toFixed(4)} / {settings.guardrails.maxDailySol.toFixed(3)} SOL used
+              <div className="settings-pill-group">
+                <div className="settings-control-label">Session Auto-Expiry</div>
+                <div className="settings-pill-row">
+                  {[
+                    { h: 24, label: "24 Hours" },
+                    { h: 168, label: "7 Days" },
+                    { h: 720, label: "30 Days" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.h}
+                      type="button"
+                      className={`settings-choice-pill ${
+                        settings.guardrails.sessionExpiryHours === opt.h ? "is-selected" : ""
+                      }`}
+                      onClick={() =>
+                        void patchSettings({ guardrails: { sessionExpiryHours: opt.h } })
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-programs-box">
+                <div className="settings-control-label">Allowed Onchain Programs</div>
+                <div className="settings-program-row">
+                  <span>Jupiter Aggregator v6</span>
+                  <span className="settings-prog-allow">Allowed</span>
+                </div>
+                <div className="settings-program-row">
+                  <span>SPL Memo v2 (Audit Receipts)</span>
+                  <span className="settings-prog-allow">Allowed</span>
+                </div>
+                <div className="settings-program-row">
+                  <span>Arbitrary SOL / Token Transfers</span>
+                  <span className="settings-prog-block">Blocked by Policy</span>
+                </div>
               </div>
             </div>
-            <div className="settings-meter-track">
-              <div className="settings-meter-fill" style={{ width: `${spendPct}%` }} />
+          </section>
+
+          <section className="card settings-panel">
+            <div className="settings-section-head">
+              <div>
+                <h2 className="settings-section-title">Veracity & Copy-Trade Decision Rules</h2>
+                <p className="settings-section-sub">
+                  Live CoinGecko Dual-Gate thresholds Voucha enforces before acting.
+                </p>
+              </div>
             </div>
-            <div className="settings-metric-sub">
-              Remaining today: {wallet.remainingDailySol.toFixed(4)} SOL · Per-trade ceiling:{" "}
-              {settings.guardrails.maxPerTradeSol.toFixed(3)} SOL
+
+            <div className="settings-control-stack">
+              <GlassRangeSlider
+                label="Minimum Organic Profit Share"
+                valueLabel={`${draftMinOrganic}%`}
+                min={50}
+                max={95}
+                step={5}
+                value={draftMinOrganic}
+                onChange={(val) => {
+                  const rounded = Math.round(val);
+                  setDraftMinOrganic(rounded);
+                  scheduleSliderPatch("minOrganicProfitPct", {
+                    veracityRules: { minOrganicProfitPct: rounded },
+                  });
+                }}
+              />
+
+              <div className="settings-pill-group">
+                <div className="settings-control-label">Minimum Copy-Window Hold Time</div>
+                <div className="settings-pill-row">
+                  {[5, 15, 30, 60].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      className={`settings-choice-pill ${
+                        settings.veracityRules.minHoldTimeSec === sec ? "is-selected" : ""
+                      }`}
+                      onClick={() =>
+                        void patchSettings({ veracityRules: { minHoldTimeSec: sec } })
+                      }
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="settings-switch-list">
+                <GlassSwitch
+                  label="Block Wash Loops & Anomalous Swaps"
+                  description="Automatically refuse traders showing rapid self-trading or circular wash swaps."
+                  checked={settings.veracityRules.blockWashLoops}
+                  onChange={(checked) =>
+                    void patchSettings({ veracityRules: { blockWashLoops: checked } })
+                  }
+                />
+
+                <GlassSwitch
+                  label="Auto-Revoke Mandate on Degradation"
+                  description="If a Safe to Copy trader flips to Mixed or Staged, revoke their mandate and alert Telegram."
+                  checked={settings.veracityRules.autoRevokeOnDegrade}
+                  onChange={(checked) =>
+                    void patchSettings({ veracityRules: { autoRevokeOnDegrade: checked } })
+                  }
+                />
+
+                <GlassSwitch
+                  label="Require Manual Confirmation Above 0.02 SOL"
+                  description="Auto-execute small trades under 0.02 SOL; require manual approval above it."
+                  checked={settings.veracityRules.requireManualAboveSol !== null}
+                  onChange={(checked) =>
+                    void patchSettings({
+                      veracityRules: { requireManualAboveSol: checked ? 0.02 : null },
+                    })
+                  }
+                />
+              </div>
             </div>
-          </div>
+          </section>
         </div>
+      )}
 
-        <div className="settings-kill-row">
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-            <GlassButton
-              variant="default"
-              size="sm"
-              disabled={!wallet.publicKey || busyAction !== null}
-              onClick={handleFundFromPhantom}
-            >
-              {busyAction === "fund" ? "Funding..." : `Fund ${fundAmountSol} SOL via Wallet`}
-            </GlassButton>
-            <select
-              aria-label="Deposit amount"
-              className="settings-mini-select"
-              value={fundAmountSol}
-              onChange={(e) => setFundAmountSol(Number(e.target.value))}
-            >
-              <option value={0.02}>0.02 SOL</option>
-              <option value={0.05}>0.05 SOL</option>
-              <option value={0.1}>0.10 SOL</option>
-            </select>
-            <GlassButton
-              variant="default"
-              size="sm"
-              disabled={!wallet.publicKey || busyAction !== null}
-              onClick={() => setWithdrawModalOpen(true)}
-            >
-              Withdraw All SOL
-            </GlassButton>
-          </div>
-
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
-            {isActive ? (
-              <GlassButton
-                variant="default"
-                size="sm"
-                disabled={busyAction !== null}
-                onClick={() => handleDelegationAction("pause")}
-              >
-                Pause Agent
-              </GlassButton>
-            ) : (
-              <GlassButton
-                variant="primary"
-                size="sm"
-                disabled={busyAction !== null}
+      {/* TAB 3: TELEGRAM ALERTS & ACTIVE MANDATES */}
+      {activeTab === "alerts" && (
+        <div className="settings-two-col" role="tabpanel">
+          <section className="card settings-panel">
+            <div className="settings-section-head">
+              <div>
+                <h2 className="settings-section-title">Telegram Guardian Alerts</h2>
+                <p className="settings-section-sub">
+                  Push notifications via @thevouchabot when your agent acts or blocks a scam.
+                </p>
+              </div>
+              <a
+                href="https://t.me/thevouchabot?start=settings"
+                target="_blank"
+                rel="noreferrer"
                 onClick={() =>
-                  wallet.configured ? handleDelegationAction("resume") : handleProvisionVault()
+                  void patchSettings({ notifications: { telegramLinked: true } })
                 }
               >
-                {wallet.configured ? "Resume Agent" : "Activate Agent"}
-              </GlassButton>
-            )}
-            <button
-              type="button"
-              className="settings-danger-btn"
-              disabled={busyAction !== null || settings.delegationStatus === "REVOKED"}
-              onClick={() => handleDelegationAction("revoke")}
-            >
-              Revoke Signer Immediately
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 2 & 3: SPENDING PERMISSIONS + VERACITY DECISION RULES */}
-      <div className="settings-two-col">
-        <section className="card settings-panel">
-          <div className="settings-section-head">
-            <div>
-              <h2 className="settings-section-title">Spending & Execution Guardrails</h2>
-              <p className="settings-section-sub">
-                Enforced server-side before any transaction is built or signed.
-              </p>
-            </div>
-            {saving && <span className="settings-saving-tag">Saving...</span>}
-          </div>
-
-          <div className="settings-control-stack">
-            <GlassRangeSlider
-              label="Max Trade Size (SOL)"
-              valueLabel={`${settings.guardrails.maxPerTradeSol.toFixed(3)} SOL`}
-              min={0.005}
-              max={0.1}
-              step={0.005}
-              value={settings.guardrails.maxPerTradeSol}
-              onChange={(val) =>
-                void patchSettings({ guardrails: { maxPerTradeSol: Number(val.toFixed(3)) } })
-              }
-            />
-
-            <GlassRangeSlider
-              label="24-Hour Rolling Budget Cap (SOL)"
-              valueLabel={`${settings.guardrails.maxDailySol.toFixed(3)} SOL`}
-              min={0.01}
-              max={0.25}
-              step={0.01}
-              value={settings.guardrails.maxDailySol}
-              onChange={(val) =>
-                void patchSettings({ guardrails: { maxDailySol: Number(val.toFixed(3)) } })
-              }
-            />
-
-            <div className="settings-pill-group">
-              <div className="settings-control-label">Max Slippage Ceiling</div>
-              <div className="settings-pill-row">
-                {[50, 100, 150, 300].map((bps) => (
-                  <button
-                    key={bps}
-                    type="button"
-                    className={`settings-choice-pill ${
-                      settings.guardrails.maxSlippageBps === bps ? "is-selected" : ""
-                    }`}
-                    onClick={() => void patchSettings({ guardrails: { maxSlippageBps: bps } })}
-                  >
-                    {(bps / 100).toFixed(1)}%
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="settings-pill-group">
-              <div className="settings-control-label">Session Auto-Expiry</div>
-              <div className="settings-pill-row">
-                {[
-                  { h: 24, label: "24 Hours" },
-                  { h: 168, label: "7 Days" },
-                  { h: 720, label: "30 Days" },
-                ].map((opt) => (
-                  <button
-                    key={opt.h}
-                    type="button"
-                    className={`settings-choice-pill ${
-                      settings.guardrails.sessionExpiryHours === opt.h ? "is-selected" : ""
-                    }`}
-                    onClick={() =>
-                      void patchSettings({ guardrails: { sessionExpiryHours: opt.h } })
-                    }
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="settings-programs-box">
-              <div className="settings-control-label">Allowed Onchain Programs</div>
-              <div className="settings-program-row">
-                <span>Jupiter Aggregator v6</span>
-                <span className="settings-prog-allow">Allowed</span>
-              </div>
-              <div className="settings-program-row">
-                <span>SPL Memo v2 (Audit Receipts)</span>
-                <span className="settings-prog-allow">Allowed</span>
-              </div>
-              <div className="settings-program-row">
-                <span>Arbitrary SOL / Token Transfers</span>
-                <span className="settings-prog-block">Blocked by Policy</span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="card settings-panel">
-          <div className="settings-section-head">
-            <div>
-              <h2 className="settings-section-title">Veracity & Copy-Trade Decision Rules</h2>
-              <p className="settings-section-sub">
-                Live CoinGecko Dual-Gate thresholds Voucha enforces before acting.
-              </p>
-            </div>
-          </div>
-
-          <div className="settings-control-stack">
-            <GlassRangeSlider
-              label="Minimum Organic Profit Share"
-              valueLabel={`${settings.veracityRules.minOrganicProfitPct}%`}
-              min={50}
-              max={95}
-              step={5}
-              value={settings.veracityRules.minOrganicProfitPct}
-              onChange={(val) =>
-                void patchSettings({
-                  veracityRules: { minOrganicProfitPct: Math.round(val) },
-                })
-              }
-            />
-
-            <div className="settings-pill-group">
-              <div className="settings-control-label">Minimum Copy-Window Hold Time</div>
-              <div className="settings-pill-row">
-                {[5, 15, 30, 60].map((sec) => (
-                  <button
-                    key={sec}
-                    type="button"
-                    className={`settings-choice-pill ${
-                      settings.veracityRules.minHoldTimeSec === sec ? "is-selected" : ""
-                    }`}
-                    onClick={() =>
-                      void patchSettings({ veracityRules: { minHoldTimeSec: sec } })
-                    }
-                  >
-                    {sec}s
-                  </button>
-                ))}
-              </div>
+                <GlassButton variant="default" size="sm">
+                  {settings.notifications.telegramLinked ? "Linked · Open Bot" : "Connect @thevouchabot"}
+                </GlassButton>
+              </a>
             </div>
 
             <div className="settings-switch-list">
               <GlassSwitch
-                label="Block Wash Loops & Anomalous Swaps"
-                description="Automatically refuse traders showing rapid self-trading or circular wash swaps."
-                checked={settings.veracityRules.blockWashLoops}
+                label="Trade Executed Receipts"
+                description="Send Solscan link and swap summary after every bounded trade."
+                checked={settings.notifications.alertOnExecute}
                 onChange={(checked) =>
-                  void patchSettings({ veracityRules: { blockWashLoops: checked } })
+                  void patchSettings({ notifications: { alertOnExecute: checked } })
                 }
               />
-
               <GlassSwitch
-                label="Auto-Revoke Mandate on Degradation"
-                description="If a Safe to Copy trader flips to Mixed or Staged, revoke their mandate and alert Telegram."
-                checked={settings.veracityRules.autoRevokeOnDegrade}
+                label="Staged PnL & Scam Blocks"
+                description="Notify whenever Voucha blocks a transfer-seeded or wash-trading wallet."
+                checked={settings.notifications.alertOnBlock}
                 onChange={(checked) =>
-                  void patchSettings({ veracityRules: { autoRevokeOnDegrade: checked } })
+                  void patchSettings({ notifications: { alertOnBlock: checked } })
                 }
               />
-
               <GlassSwitch
-                label="Require Manual Confirmation Above 0.02 SOL"
-                description="Auto-execute small trades under 0.02 SOL; require manual approval above it."
-                checked={settings.veracityRules.requireManualAboveSol !== null}
+                label="Trader Degraded & Auto-Revoked"
+                description="Immediate alert when a watched trader loses Safe to Copy status."
+                checked={settings.notifications.alertOnDegradeRevoke}
                 onChange={(checked) =>
-                  void patchSettings({
-                    veracityRules: { requireManualAboveSol: checked ? 0.02 : null },
-                  })
+                  void patchSettings({ notifications: { alertOnDegradeRevoke: checked } })
+                }
+              />
+              <GlassSwitch
+                label="Daily Budget Cap Reached"
+                description="Alert when your 24-hour rolling SOL limit pauses further buys."
+                checked={settings.notifications.alertOnDailyCap}
+                onChange={(checked) =>
+                  void patchSettings({ notifications: { alertOnDailyCap: checked } })
                 }
               />
             </div>
-          </div>
-        </section>
-      </div>
+          </section>
 
-      {/* SECTION 4: TELEGRAM ALERTS & ACTIVE MANDATES */}
-      <div className="settings-two-col">
-        <section className="card settings-panel">
+          <section className="card settings-panel">
+            <div className="settings-section-head">
+              <div>
+                <h2 className="settings-section-title">Active Copy Mandates ({mandates.length})</h2>
+                <p className="settings-section-sub">
+                  Traders authorized under your policy rules with 1-click revocation.
+                </p>
+              </div>
+              <Link href="/app/leaderboard">
+                <GlassButton variant="default" size="sm">
+                  Browse Verified Traders
+                </GlassButton>
+              </Link>
+            </div>
+
+            {pagedMandates.length === 0 ? (
+              <div className="settings-empty-box">
+                No active copy mandates yet. Audit any trader in Voucha Agent (like Naruza) and tap
+                &ldquo;Arm Mandate&rdquo; to monitor and act automatically.
+              </div>
+            ) : (
+              <div className="settings-list">
+                {pagedMandates.map((m) => (
+                  <div key={m.walletAddress} className="settings-list-row">
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: "14px" }}>{m.displayName}</div>
+                      <div className="settings-metric-sub">
+                        {shorten(m.walletAddress)} · Cap {m.maxPerTradeSol} SOL/tx · {m.copyLatencySec}s window
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexShrink: 0 }}>
+                      <span
+                        className={`settings-status-badge ${
+                          m.status === "ACTIVE" ? "is-active" : "is-revoked"
+                        }`}
+                      >
+                        {m.status === "ACTIVE" ? "Active" : "Revoked"}
+                      </span>
+                      {m.status === "ACTIVE" && (
+                        <button
+                          type="button"
+                          className="settings-inline-btn"
+                          disabled={busyAction === `revoke-${m.walletAddress}`}
+                          onClick={() => handleRevokeMandate(m.walletAddress)}
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                {mandatesTotalPages > 1 && (
+                  <MotionPagination
+                    currentPage={mandatePage}
+                    totalItems={mandates.length}
+                    pageSize={10}
+                    onPageChange={setMandatePage}
+                  />
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 4: VERIFIABLE AUDIT LOG */}
+      {activeTab === "audit" && (
+        <section className="card settings-panel" role="tabpanel">
           <div className="settings-section-head">
             <div>
-              <h2 className="settings-section-title">Telegram Guardian Alerts</h2>
+              <h2 className="settings-section-title">Verifiable Action & Refusal Audit Log</h2>
               <p className="settings-section-sub">
-                Push notifications via @thevouchabot when your agent acts or blocks a scam.
+                Every autonomous swap, Paper Mode simulation, policy refusal, and kill-switch event.
               </p>
             </div>
-            <a
-              href="https://t.me/thevouchabot?start=settings"
-              target="_blank"
-              rel="noreferrer"
-              onClick={() =>
-                void patchSettings({ notifications: { telegramLinked: true } })
-              }
+            <GlassButton
+              variant="default"
+              size="sm"
+              disabled={executions.length === 0}
+              onClick={handleExportAuditLog}
             >
-              <GlassButton variant="default" size="sm">
-                {settings.notifications.telegramLinked ? "Linked · Open Bot" : "Connect @thevouchabot"}
-              </GlassButton>
-            </a>
+              Export JSON
+            </GlassButton>
           </div>
 
-          <div className="settings-switch-list">
-            <GlassSwitch
-              label="Trade Executed Receipts"
-              description="Send Solscan link and swap summary after every bounded trade."
-              checked={settings.notifications.alertOnExecute}
-              onChange={(checked) =>
-                void patchSettings({ notifications: { alertOnExecute: checked } })
-              }
-            />
-            <GlassSwitch
-              label="Staged PnL & Scam Blocks"
-              description="Notify whenever Voucha blocks a transfer-seeded or wash-trading wallet."
-              checked={settings.notifications.alertOnBlock}
-              onChange={(checked) =>
-                void patchSettings({ notifications: { alertOnBlock: checked } })
-              }
-            />
-            <GlassSwitch
-              label="Trader Degraded & Auto-Revoked"
-              description="Immediate alert when a watched trader loses Safe to Copy status."
-              checked={settings.notifications.alertOnDegradeRevoke}
-              onChange={(checked) =>
-                void patchSettings({ notifications: { alertOnDegradeRevoke: checked } })
-              }
-            />
-            <GlassSwitch
-              label="Daily Budget Cap Reached"
-              description="Alert when your 24-hour rolling SOL limit pauses further buys."
-              checked={settings.notifications.alertOnDailyCap}
-              onChange={(checked) =>
-                void patchSettings({ notifications: { alertOnDailyCap: checked } })
-              }
-            />
-          </div>
-        </section>
-
-        <section className="card settings-panel">
-          <div className="settings-section-head">
-            <div>
-              <h2 className="settings-section-title">Active Copy Mandates ({mandates.length})</h2>
-              <p className="settings-section-sub">
-                Traders authorized under your policy rules with 1-click revocation.
-              </p>
-            </div>
-            <Link href="/app/leaderboard">
-              <GlassButton variant="default" size="sm">
-                Browse Verified Traders
-              </GlassButton>
-            </Link>
-          </div>
-
-          {pagedMandates.length === 0 ? (
+          {pagedLogs.length === 0 ? (
             <div className="settings-empty-box">
-              No active copy mandates yet. Audit any trader in Voucha Agent (like Naruza) and tap
-              &ldquo;Enable Copy Mandate&rdquo; to monitor and act automatically.
+              No executions or refusals logged yet. Run an audit in Voucha Agent to test Paper Mode or Live execution.
             </div>
           ) : (
             <div className="settings-list">
-              {pagedMandates.map((m) => (
-                <div key={m.walletAddress} className="settings-list-row">
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: "14px" }}>{m.displayName}</div>
-                    <div className="settings-metric-sub">
-                      {shorten(m.walletAddress)} · Cap {m.maxPerTradeSol} SOL/tx · {m.copyLatencySec}s window
+              {pagedLogs.map((ex) => (
+                <div key={ex.id} className="settings-list-row">
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                      <span
+                        className={`settings-status-badge ${
+                          ex.status === "REFUSED"
+                            ? "is-revoked"
+                            : ex.actionType === "MANDATE_AUTO_REVOKE"
+                              ? "is-paused"
+                              : "is-active"
+                        }`}
+                      >
+                        {formatExecutionAction(ex.actionType)}
+                      </span>
+                      <strong style={{ fontSize: "14px" }}>{ex.displayName}</strong>
+                      <span className="settings-metric-sub">
+                        {new Date(ex.timestampIso).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="settings-metric-sub" style={{ marginTop: "4px" }}>
+                      {ex.outputSummary} — {ex.reason}
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                    <span
-                      className={`settings-status-badge ${
-                        m.status === "ACTIVE" ? "is-active" : "is-revoked"
-                      }`}
+                  {ex.explorerUrl && (
+                    <a
+                      href={ex.explorerUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="settings-inline-btn"
                     >
-                      {m.status === "ACTIVE" ? "Active" : "Revoked"}
-                    </span>
-                    {m.status === "ACTIVE" && (
-                      <button
-                        type="button"
-                        className="settings-inline-btn"
-                        disabled={busyAction === `revoke-${m.walletAddress}`}
-                        onClick={() => handleRevokeMandate(m.walletAddress)}
-                      >
-                        Revoke
-                      </button>
-                    )}
-                  </div>
+                      Explorer
+                    </a>
+                  )}
                 </div>
               ))}
-              {mandatesTotalPages > 1 && (
+              {logTotalPages > 1 && (
                 <MotionPagination
-                  currentPage={mandatePage}
-                  totalItems={mandates.length}
+                  currentPage={logPage}
+                  totalItems={executions.length}
                   pageSize={10}
-                  onPageChange={setMandatePage}
+                  onPageChange={setLogPage}
                 />
               )}
             </div>
           )}
         </section>
-      </div>
-
-      {/* SECTION 5: VERIFIABLE AUDIT LOG */}
-      <section className="card settings-panel">
-        <div className="settings-section-head">
-          <div>
-            <h2 className="settings-section-title">Verifiable Action & Refusal Audit Log</h2>
-            <p className="settings-section-sub">
-              Every autonomous swap, Paper Mode simulation, policy refusal, and kill-switch event.
-            </p>
-          </div>
-          <GlassButton
-            variant="default"
-            size="sm"
-            disabled={executions.length === 0}
-            onClick={handleExportAuditLog}
-          >
-            Export JSON
-          </GlassButton>
-        </div>
-
-        {pagedLogs.length === 0 ? (
-          <div className="settings-empty-box">
-            No executions or refusals logged yet. Run an audit in Voucha Agent to test Paper Mode or Live execution.
-          </div>
-        ) : (
-          <div className="settings-list">
-            {pagedLogs.map((ex) => (
-              <div key={ex.id} className="settings-list-row">
-                <div style={{ minWidth: 0 }}>
-                  <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-                    <span
-                      className={`settings-status-badge ${
-                        ex.status === "REFUSED"
-                          ? "is-revoked"
-                          : ex.actionType === "MANDATE_AUTO_REVOKE"
-                            ? "is-paused"
-                            : "is-active"
-                      }`}
-                    >
-                      {formatExecutionAction(ex.actionType)}
-                    </span>
-                    <strong style={{ fontSize: "14px" }}>{ex.displayName}</strong>
-                    <span className="settings-metric-sub">
-                      {new Date(ex.timestampIso).toLocaleString()}
-                    </span>
-                  </div>
-                  <div className="settings-metric-sub" style={{ marginTop: "4px" }}>
-                    {ex.outputSummary} — {ex.reason}
-                  </div>
-                </div>
-                {ex.explorerUrl && (
-                  <a
-                    href={ex.explorerUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="settings-inline-btn"
-                  >
-                    Explorer
-                  </a>
-                )}
-              </div>
-            ))}
-            {logTotalPages > 1 && (
-              <MotionPagination
-                currentPage={logPage}
-                totalItems={executions.length}
-                pageSize={10}
-                onPageChange={setLogPage}
-              />
-            )}
-          </div>
-        )}
-      </section>
+      )}
 
       {/* WITHDRAWAL MODAL */}
       <GlassModal

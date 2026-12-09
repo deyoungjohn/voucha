@@ -780,112 +780,149 @@ export function VouchaDashboard() {
     setTimeout(() => setCopiedKey(null), 1600);
   }
 
-  function handleShareAuditLink() {
-    if (!payload || typeof window === "undefined") return;
-    const auditUrl = `${window.location.origin}/app?wallet=${encodeURIComponent(payload.audit?.wallet_address ?? "")}`;
-    copyValue("audit-link", auditUrl);
-  }
-
   const audit = payload?.audit;
-  const verdict = audit ? humanVerdict(audit) : null;
-
-  const headlineTotal = audit?.headline_realized_pnl_usd ?? 0;
-  const organicPct =
-    headlineTotal > 0
-      ? Math.min(100, Math.max(0, (audit!.organic_realized_pnl_usd / headlineTotal) * 100))
-      : 0;
-  const seededTotal =
-    audit?.token_breakdowns.reduce((acc, t) => acc + t.transfer_seeded_pnl_usd, 0) ?? 0;
-  const seededPct =
-    headlineTotal > 0 ? Math.min(100 - organicPct, (seededTotal / headlineTotal) * 100) : 0;
-  const washPct = Math.max(0, 100 - organicPct - seededPct);
 
   return (
-    <div>
-      {/* Unified Agent Workspace: Appending BeUI Message Thread + Standard Agent Chatbox */}
-      <section className="panel agent-workspace-panel" style={{ marginBottom: "16px", overflow: "visible" }}>
-        {conversation.length > 0 && (
-          <div className="agent-thread-shell">
-            <div className="agent-thread-topbar">
-              <span className="agent-thread-title">Voucha Agent</span>
-              <div className="agent-thread-topbar-right">
-                <span className="meta-kv">Data by CoinGecko API</span>
+    <div className="voucha-chat-shell">
+      {/* Compact Top Status Bar (replaces the old below-chat Scoped Agent Wallet card) */}
+      <header className="voucha-chat-topbar">
+        <div className="voucha-chat-topbar-left">
+          <span className="agent-thread-title">Voucha Agent</span>
+          <span className="meta-kv">Data by CoinGecko API</span>
+        </div>
+
+        <div className="voucha-chat-topbar-right">
+          {agentWallet && (
+            <a href="/app/settings" className="voucha-wallet-pill" title="Manage agent wallet, caps & permissions">
+              <span className="voucha-wallet-pill-dot" data-configured={agentWallet.status.configured ? "true" : "false"} />
+              <span>
+                {agentWallet.status.configured
+                  ? `${agentWallet.status.solBalance !== null ? `${agentWallet.status.solBalance.toFixed(3)} SOL` : "0.000 SOL"} · ${agentWallet.status.remainingDailySol.toFixed(2)}/${agentWallet.status.maxDailySol} SOL left · ${agentWallet.status.activeMandateCount} mandate${agentWallet.status.activeMandateCount === 1 ? "" : "s"}`
+                  : "Set up Agent Wallet (< 2 mins)"}
+              </span>
+              <span className="voucha-wallet-pill-cta">Settings →</span>
+            </a>
+          )}
+          {conversation.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={loading}
+              onClick={() => {
+                setConversation([]);
+                setPayload(null);
+                setError(null);
+                setAutoActionResult(null);
+              }}
+            >
+              New chat
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Scrollable Conversation Stream */}
+      <div className="voucha-chat-scroll">
+        {error && <div className="error-box" style={{ marginBottom: "12px" }}>{error}</div>}
+
+        {conversation.length === 0 ? (
+          <div className="voucha-chat-empty">
+            <div className="voucha-chat-empty-title">Ready to check a Solana wallet</div>
+            <p className="voucha-chat-empty-sub">
+              Ask Voucha in plain English, paste a Solana wallet or <code>.sol</code> domain, or upload a PnL screenshot. Voucha reconciles live CoinGecko data, checks hold times, and gates copy-trades automatically.
+            </p>
+            <div className="agent-quick-prompts">
+              {[
+                "Audit Naruza with 0.05 SOL",
+                "Check if Oracle Dev is safe to copy",
+                "Inspect Cupsey at 5s speed",
+              ].map((samplePrompt) => (
                 <button
+                  key={samplePrompt}
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  disabled={loading}
+                  className="agent-prompt-chip"
                   onClick={() => {
-                    setConversation([]);
-                    setPayload(null);
-                    setError(null);
-                    setAutoActionResult(null);
+                    void runAudit(samplePrompt, strictSniperFilter ? copyLatencySec : 1);
                   }}
                 >
-                  New chat
+                  {samplePrompt}
                 </button>
-              </div>
+              ))}
             </div>
+          </div>
+        ) : (
+          <MessageGroup spacing="default" className="voucha-chat-messages">
+            {conversation.map((turn, turnIdx) => {
+              const isLastTurn = turnIdx === conversation.length - 1;
+              const turnPayload = turn.payload;
+              const turnAudit = turnPayload?.audit;
+              const turnVerdict = turnAudit ? humanVerdict(turnAudit) : null;
+              const turnActionResult =
+                autoActionResult && autoActionResult.turnId === turn.id ? autoActionResult : null;
 
-            <MessageGroup spacing="default" className="agent-thread-messages">
-              {conversation.map((turn, turnIdx) => {
-                const isLastTurn = turnIdx === conversation.length - 1;
-                const turnPayload = turn.payload;
-                const turnAudit = turnPayload?.audit;
-                const turnVerdict = turnAudit ? humanVerdict(turnAudit) : null;
-                const turnActionResult =
-                  autoActionResult && autoActionResult.turnId === turn.id ? autoActionResult : null;
+              const tHeadline = turnAudit?.headline_realized_pnl_usd ?? 0;
+              const tOrganicPct =
+                tHeadline > 0
+                  ? Math.min(100, Math.max(0, (turnAudit!.organic_realized_pnl_usd / tHeadline) * 100))
+                  : 0;
+              const tSeededTotal =
+                turnAudit?.token_breakdowns.reduce((acc, t) => acc + t.transfer_seeded_pnl_usd, 0) ?? 0;
+              const tSeededPct =
+                tHeadline > 0 ? Math.min(100 - tOrganicPct, (tSeededTotal / tHeadline) * 100) : 0;
+              const tWashPct = Math.max(0, 100 - tOrganicPct - tSeededPct);
 
-                return (
-                  <div key={turn.id} className="agent-turn-pair">
-                    <Message from="user" animateIn={true}>
-                      <MessageAvatar from="user" label="You" />
-                      <MessageContent>
-                        <MessageHeader author="You" timestamp={turn.createdAt} />
-                        <MessageBubble from="user" variant="solid">
-                          <div className="agent-user-prompt-text">{turn.prompt}</div>
-                        </MessageBubble>
-                      </MessageContent>
-                    </Message>
+              return (
+                <div key={turn.id} className="agent-turn-pair">
+                  <Message from="user" animateIn={true}>
+                    <MessageAvatar from="user" label="You" />
+                    <MessageContent>
+                      <MessageHeader author="You" timestamp={turn.createdAt} />
+                      <MessageBubble from="user" variant="solid">
+                        <div className="agent-user-prompt-text">{turn.prompt}</div>
+                      </MessageBubble>
+                    </MessageContent>
+                  </Message>
 
-                    <Message from="assistant" animateIn={true}>
-                      <MessageAvatar from="assistant" label="V" />
-                      <MessageContent>
-                        <MessageHeader
-                          author="Voucha Agent"
-                          timestamp={turn.status === "complete" ? turn.createdAt : undefined}
-                        />
+                  <Message from="assistant" animateIn={true}>
+                    <MessageAvatar from="assistant" label="V" />
+                    <MessageContent>
+                      <MessageHeader
+                        author="Voucha Agent"
+                        timestamp={turn.status === "complete" ? turn.createdAt : undefined}
+                      />
 
-                        {(turn.status === "working" ||
-                          (turnPayload?.agentTrace && turnPayload.agentTrace.length > 0)) && (
-                          <div className="agent-turn-activity">
-                            <AgentActivity
-                              items={
-                                turn.status === "working"
-                                  ? LIVE_WORKING_TRACE.slice(0, liveTraceCount)
-                                  : mapStepsToBeuiItems(turnPayload?.agentTrace)
-                              }
-                              status={turn.status === "working" ? "working" : "complete"}
-                              durationSec={turnPayload?.durationSec ?? 0}
-                              startedAtMs={turn.startedAtMs}
-                              activeLabel="Investigating onchain data…"
-                              defaultOpen={false}
-                              collapseOnComplete={true}
-                              maxHeight={240}
-                            />
+                      {(turn.status === "working" ||
+                        (turnPayload?.agentTrace && turnPayload.agentTrace.length > 0)) && (
+                        <div className="agent-turn-activity">
+                          <AgentActivity
+                            items={
+                              turn.status === "working"
+                                ? LIVE_WORKING_TRACE.slice(0, liveTraceCount)
+                                : mapStepsToBeuiItems(turnPayload?.agentTrace)
+                            }
+                            status={turn.status === "working" ? "working" : "complete"}
+                            durationSec={turnPayload?.durationSec ?? 0}
+                            startedAtMs={turn.startedAtMs}
+                            activeLabel="Investigating onchain data…"
+                            defaultOpen={false}
+                            collapseOnComplete={true}
+                            maxHeight={240}
+                          />
+                        </div>
+                      )}
+
+                      {turn.status === "error" && (
+                        <MessageBubble from="assistant" variant="soft">
+                          <div style={{ color: "#f87171", fontSize: "13.5px" }}>
+                            {turn.error ?? "Agent investigation failed."}
                           </div>
-                        )}
+                        </MessageBubble>
+                      )}
 
-                        {turn.status === "error" && (
-                          <MessageBubble from="assistant" variant="soft">
-                            <div style={{ color: "#f87171", fontSize: "13.5px" }}>
-                              {turn.error ?? "Agent investigation failed."}
-                            </div>
-                          </MessageBubble>
-                        )}
-
-                        {turn.status === "complete" && turnPayload && (
-                          <MessageBubble from="assistant" variant="soft">
-                            {turnAudit && turnVerdict && (
+                      {turn.status === "complete" && turnPayload && (
+                        <MessageBubble from="assistant" variant="soft">
+                          {turnAudit && turnVerdict && (
+                            <div className="agent-turn-verdict-header">
                               <div className="agent-turn-verdict-row">
                                 <span className={`badge ${turnVerdict.badge}`}>
                                   {turnVerdict.label}
@@ -906,273 +943,581 @@ export function VouchaDashboard() {
                                     {copiedKey === `wallet-${turn.id}` ? "Copied" : "Copy"}
                                   </span>
                                 </button>
-                                {payload?.audit?.wallet_address !== turnAudit.wallet_address && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm"
-                                    onClick={() => setPayload(turnPayload)}
-                                  >
-                                    Inspect Breakdown
-                                  </button>
+                              </div>
+                              <div className="agent-turn-quick-links">
+                                <a
+                                  className="btn btn-ghost btn-sm"
+                                  href={`https://t.me/thevouchabot?start=watch_${encodeURIComponent(turnAudit.wallet_address)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  Watch in Telegram
+                                </a>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    setPayload(turnPayload);
+                                    setProofModalOpen(true);
+                                  }}
+                                >
+                                  Technical Proof
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  onClick={() => {
+                                    if (typeof window !== "undefined") {
+                                      const url = `${window.location.origin}/app?wallet=${encodeURIComponent(turnAudit.wallet_address)}`;
+                                      copyValue(`link-${turn.id}`, url);
+                                    }
+                                  }}
+                                >
+                                  {copiedKey === `link-${turn.id}` ? "Link Copied" : "Copy Link"}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                          {turnPayload.agentMemo && (
+                            <p className="agent-memo-text">{turnPayload.agentMemo}</p>
+                          )}
+
+                          {/* Embedded 4-KPI Stat Strip (inside message bubble, never below the composer) */}
+                          {turnAudit && turnVerdict && (
+                            <div className="msg-kpi-grid">
+                              <div className="msg-kpi-card">
+                                <div className="msg-kpi-label">
+                                  <span>Reported Profit</span>
+                                  <GlassTooltip
+                                    label="About Reported Profit"
+                                    content="Total realized PnL shown on standard trackers before removing free dev tokens or wash trades."
+                                  />
+                                </div>
+                                <div className="msg-kpi-value">{fmtUsd(turnAudit.headline_realized_pnl_usd)}</div>
+                                <div className="msg-kpi-sub">What trackers display</div>
+                              </div>
+
+                              <div className="msg-kpi-card">
+                                <div className="msg-kpi-label">
+                                  <span>Real Profit</span>
+                                  <GlassTooltip
+                                    label="About Real Profit"
+                                    content="Profit verified from tokens actually bought and sold organically on Solana DEXs."
+                                  />
+                                </div>
+                                <div className="msg-kpi-value" style={{ color: turnVerdict.pnlColor }}>
+                                  {fmtUsd(turnAudit.organic_realized_pnl_usd)}
+                                </div>
+                                <div className="msg-kpi-sub">After removing fake volume</div>
+                              </div>
+
+                              <div className="msg-kpi-card">
+                                <div className="msg-kpi-label">
+                                  <span>Real Profit Share</span>
+                                  <GlassTooltip
+                                    label="About Real Profit Share"
+                                    content="Organic Profit Ratio. Wallets need at least 70% real profit to pass."
+                                  />
+                                </div>
+                                <div className="msg-kpi-value">
+                                  {(turnAudit.organic_profit_ratio * 100).toFixed(1)}%
+                                </div>
+                                <div className="provenance-bar" style={{ marginTop: "6px" }}>
+                                  <div style={{ width: `${tOrganicPct}%`, background: "var(--verified)" }} />
+                                  <div style={{ width: `${tSeededPct}%`, background: "var(--refuse)" }} />
+                                  <div style={{ width: `${tWashPct}%`, background: "var(--warning)" }} />
+                                </div>
+                              </div>
+
+                              <div className="msg-kpi-card">
+                                <div className="msg-kpi-label">
+                                  <span>Time to Copy</span>
+                                  <GlassTooltip
+                                    label="About Time to Copy"
+                                    content={`Median hold time before selling. Needs ${turnAudit.required_min_copy_window_sec}s+ for your ${copyLatencySec}s copy speed.`}
+                                  />
+                                </div>
+                                <div className="msg-kpi-value">{fmtHold(turnAudit.median_copy_window_sec)}</div>
+                                <div className="msg-kpi-sub">
+                                  Needs {turnAudit.required_min_copy_window_sec}s+ to copy
+                                </div>
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Embedded Plain-English Findings & Collapsible Token Breakdown */}
+                          {turnAudit && (() => {
+                            const grouped = groupHumanFlags(turnAudit.flags);
+                            const isSafe = turnAudit.verdict === "VERIFIED_COPYABLE";
+                            return (
+                              <div className="msg-findings-wrap">
+                                {isSafe ? (
+                                  <div className="msg-finding-pill msg-finding-safe">
+                                    Passed all copy-trade checks — {(turnAudit.organic_profit_ratio * 100).toFixed(1)}% organic profit with a copyable hold window.
+                                  </div>
+                                ) : turnAudit.verdict === "INSUFFICIENT_ACTIVITY" ? (
+                                  <div className="msg-finding-pill msg-finding-neutral">
+                                    Not enough recent Solana DEX trading volume to classify — this wallet mostly holds assets or makes occasional swaps.
+                                  </div>
+                                ) : grouped.length > 0 ? (
+                                  <div className="msg-flags-list">
+                                    {grouped.map((detail) => (
+                                      <div key={detail.key} className="msg-flag-item">
+                                        <span className={`msg-flag-title ${detail.severity === "warn" ? "is-warn" : "is-danger"}`}>
+                                          {detail.title}
+                                        </span>
+                                        <span className="msg-flag-summary">{detail.summary}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : null}
+
+                                {turnAudit.token_breakdowns.length > 0 && (
+                                  <details className="msg-tokens-disclosure">
+                                    <summary className="msg-tokens-summary">
+                                      <span>Top Tokens Checked ({turnAudit.token_breakdowns.length})</span>
+                                      <span className="msg-tokens-hint">Expand breakdown</span>
+                                    </summary>
+                                    <div className="table-wrap" style={{ marginTop: "8px" }}>
+                                      <table>
+                                        <thead>
+                                          <tr>
+                                            <th>Token</th>
+                                            <th>Launchpad</th>
+                                            <th className="num-col">Reported</th>
+                                            <th className="num-col">Real Profit</th>
+                                            <th className="num-col">Hold Time</th>
+                                          </tr>
+                                        </thead>
+                                        <tbody>
+                                          {turnAudit.token_breakdowns
+                                            .slice((tokenPage - 1) * 10, tokenPage * 10)
+                                            .map((tok) => (
+                                              <tr key={tok.token_mint}>
+                                                <td>
+                                                  <div style={{ fontWeight: 500 }}>{tok.symbol}</div>
+                                                  <div className="mono-copy" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
+                                                    {shorten(tok.token_mint, 6, 4)}
+                                                  </div>
+                                                </td>
+                                                <td style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                                                  {tok.launchpad ?? "Solana DEX"}
+                                                </td>
+                                                <td className="num-col">{fmtUsd(tok.headline_realized_pnl_usd)}</td>
+                                                <td
+                                                  className="num-col"
+                                                  style={{
+                                                    color: tok.organic_realized_pnl_usd > 0 ? "#4ade80" : "#f87171",
+                                                    fontWeight: 500,
+                                                  }}
+                                                >
+                                                  {fmtUsd(tok.organic_realized_pnl_usd)}
+                                                </td>
+                                                <td className="num-col">
+                                                  {tok.copy_window_sec !== null ? `${tok.copy_window_sec}s` : "No buy"}
+                                                </td>
+                                              </tr>
+                                            ))}
+                                        </tbody>
+                                      </table>
+                                    </div>
+                                    {turnAudit.token_breakdowns.length > 10 && (
+                                      <MotionPagination
+                                        currentPage={tokenPage}
+                                        totalItems={turnAudit.token_breakdowns.length}
+                                        pageSize={10}
+                                        onPageChange={setTokenPage}
+                                        ariaLabel="Top tokens pagination"
+                                      />
+                                    )}
+                                  </details>
                                 )}
                               </div>
-                            )}
+                            );
+                          })()}
 
-                            {turnPayload.agentMemo && (
-                              <p className="agent-memo-text">{turnPayload.agentMemo}</p>
-                            )}
-
-                            {turnPayload.comparison && (
-                              <div className="agent-compare-grid">
-                                {[turnPayload.comparison.primary, turnPayload.comparison.secondary].map((trader, idx) => (
-                                  <div key={trader.walletAddress} className="agent-compare-card">
-                                    <div className="agent-compare-head">
-                                      <div>
-                                        <div className="agent-compare-name">{trader.displayName}</div>
-                                        <div className="agent-compare-sub">{trader.verdictLabel}</div>
-                                      </div>
-                                      {idx === 1 && (
-                                        <button
-                                          type="button"
-                                          className="btn btn-sm"
-                                          disabled={loading}
-                                          onClick={() =>
-                                            void runAudit(
-                                              trader.walletAddress,
-                                              strictSniperFilter ? copyLatencySec : 1,
-                                              `Inspect ${trader.displayName}`,
-                                            )
-                                          }
-                                        >
-                                          Inspect
-                                        </button>
-                                      )}
+                          {turnPayload.comparison && (
+                            <div className="agent-compare-grid">
+                              {[turnPayload.comparison.primary, turnPayload.comparison.secondary].map((trader, idx) => (
+                                <div key={trader.walletAddress} className="agent-compare-card">
+                                  <div className="agent-compare-head">
+                                    <div>
+                                      <div className="agent-compare-name">{trader.displayName}</div>
+                                      <div className="agent-compare-sub">{trader.verdictLabel}</div>
                                     </div>
-                                    <div className="agent-compare-metrics">
-                                      <div><span>Real Profit</span><strong>{trader.realProfitUsd}</strong></div>
-                                      <div><span>Reported</span><strong>{trader.reportedProfitUsd}</strong></div>
-                                      <div><span>Real Share</span><strong>{trader.realProfitShare}</strong></div>
-                                      <div><span>Median Hold</span><strong>{trader.medianHoldTime}</strong></div>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {turnAudit && turnPayload.jupiterQuote && turnAudit.copy_trade_gate === "ALLOW" && (
-                              <div className="agent-action-strip agent-action-allow">
-                                <div className="agent-action-flex">
-                                  <div>
-                                    <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#4ade80" }}>
-                                      Bounded Copy-Trade Route Ready
-                                    </div>
-                                    <div style={{ fontSize: "12px", color: "var(--ink-body)", marginTop: "2px" }}>
-                                      {turnPayload.jupiterQuote.boundedSol} SOL →{" "}
-                                      <strong>
-                                        {turnPayload.jupiterQuote.outAmountUi} {turnPayload.jupiterQuote.outputSymbol}
-                                      </strong>{" "}
-                                      · Max slippage {(turnPayload.jupiterQuote.slippageBps / 100).toFixed(1)}% · Price impact {turnPayload.jupiterQuote.priceImpactLabel}
-                                    </div>
-                                  </div>
-                                  <div className="agent-action-buttons">
-                                    <button
-                                      type="button"
-                                      className="btn btn-primary btn-sm"
-                                      disabled={Boolean(autoActionBusy)}
-                                      onClick={() =>
-                                        void handleAutonomousExecute("swap", turnAudit.wallet_address, turn.id)
-                                      }
-                                      title="Autonomously sign & execute a 0.005 SOL Jupiter swap using Voucha's scoped agent wallet"
-                                    >
-                                      {autoActionBusy === `${turn.id}:swap`
-                                        ? "Agent Signing..."
-                                        : "Auto-Execute (0.005 SOL)"}
-                                    </button>
-                                    {(() => {
-                                      const isArmed = Boolean(
-                                        agentWallet?.mandates.some(
-                                          (m) => m.walletAddress === turnAudit.wallet_address && m.status === "ACTIVE",
-                                        ),
-                                      );
-                                      return (
-                                        <button
-                                          type="button"
-                                          className="btn btn-sm"
-                                          disabled={Boolean(autoActionBusy)}
-                                          onClick={() => void handleToggleMandate(turnAudit.wallet_address, isArmed)}
-                                        >
-                                          {autoActionBusy === "mandate"
-                                            ? "Saving..."
-                                            : isArmed
-                                              ? "Revoke Mandate"
-                                              : "Arm Mandate"}
-                                        </button>
-                                      );
-                                    })()}
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm"
-                                      disabled={
-                                        swapState.status === "connecting" ||
-                                        swapState.status === "building" ||
-                                        swapState.status === "signing"
-                                      }
-                                      onClick={() => void handleCopyTradeSwap(turnPayload.jupiterQuote)}
-                                    >
-                                      {swapState.status === "connecting"
-                                        ? "Connecting..."
-                                        : swapState.status === "building"
-                                          ? "Building..."
-                                          : swapState.status === "signing"
-                                            ? "Approve..."
-                                            : `My Wallet (${turnPayload.jupiterQuote.boundedSol} SOL)`}
-                                    </button>
-                                  </div>
-                                </div>
-                                {turnActionResult && (
-                                  <div
-                                    style={{
-                                      marginTop: "8px",
-                                      fontSize: "12px",
-                                      color: turnActionResult.tone === "ok" ? "#4ade80" : "#f87171",
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: "10px",
-                                      flexWrap: "wrap",
-                                    }}
-                                  >
-                                    <span>{turnActionResult.message}</span>
-                                    {turnActionResult.explorerUrl && (
-                                      <a
-                                        href={turnActionResult.explorerUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                                    {idx === 1 && (
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm"
+                                        disabled={loading}
+                                        onClick={() =>
+                                          void runAudit(
+                                            trader.walletAddress,
+                                            strictSniperFilter ? copyLatencySec : 1,
+                                            `Inspect ${trader.displayName}`,
+                                          )
+                                        }
                                       >
-                                        View Onchain Tx
-                                      </a>
+                                        Inspect
+                                      </button>
                                     )}
                                   </div>
-                                )}
-                                {isLastTurn && swapState.status === "sent" && swapState.explorerUrl && (
-                                  <div style={{ marginTop: "8px", fontSize: "12px", color: "#4ade80", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                                    <span>{swapState.message}</span>
+                                  <div className="agent-compare-metrics">
+                                    <div><span>Real Profit</span><strong>{trader.realProfitUsd}</strong></div>
+                                    <div><span>Reported</span><strong>{trader.reportedProfitUsd}</strong></div>
+                                    <div><span>Real Share</span><strong>{trader.realProfitShare}</strong></div>
+                                    <div><span>Median Hold</span><strong>{trader.medianHoldTime}</strong></div>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {turnAudit && turnPayload.jupiterQuote && turnAudit.copy_trade_gate === "ALLOW" && (
+                            <div className="agent-action-strip agent-action-allow">
+                              <div className="agent-action-flex">
+                                <div>
+                                  <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#4ade80" }}>
+                                    Bounded Copy-Trade Route Ready
+                                  </div>
+                                  <div style={{ fontSize: "12px", color: "var(--ink-body)", marginTop: "2px" }}>
+                                    {turnPayload.jupiterQuote.boundedSol} SOL →{" "}
+                                    <strong>
+                                      {turnPayload.jupiterQuote.outAmountUi} {turnPayload.jupiterQuote.outputSymbol}
+                                    </strong>{" "}
+                                    · Max slippage {(turnPayload.jupiterQuote.slippageBps / 100).toFixed(1)}% · Price impact {turnPayload.jupiterQuote.priceImpactLabel}
+                                  </div>
+                                </div>
+                                <div className="agent-action-buttons">
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    disabled={Boolean(autoActionBusy)}
+                                    onClick={() =>
+                                      void handleAutonomousExecute("swap", turnAudit.wallet_address, turn.id)
+                                    }
+                                    title="Autonomously sign & execute a 0.005 SOL Jupiter swap using Voucha's scoped agent wallet"
+                                  >
+                                    {autoActionBusy === `${turn.id}:swap`
+                                      ? "Agent Signing..."
+                                      : "Auto-Execute (0.005 SOL)"}
+                                  </button>
+                                  {(() => {
+                                    const isArmed = Boolean(
+                                      agentWallet?.mandates.some(
+                                        (m) => m.walletAddress === turnAudit.wallet_address && m.status === "ACTIVE",
+                                      ),
+                                    );
+                                    return (
+                                      <button
+                                        type="button"
+                                        className="btn btn-sm"
+                                        disabled={Boolean(autoActionBusy)}
+                                        onClick={() => void handleToggleMandate(turnAudit.wallet_address, isArmed)}
+                                      >
+                                        {autoActionBusy === "mandate"
+                                          ? "Saving..."
+                                          : isArmed
+                                            ? "Revoke Mandate"
+                                            : "Arm Mandate"}
+                                      </button>
+                                    );
+                                  })()}
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={
+                                      swapState.status === "connecting" ||
+                                      swapState.status === "building" ||
+                                      swapState.status === "signing"
+                                    }
+                                    onClick={() => void handleCopyTradeSwap(turnPayload.jupiterQuote)}
+                                  >
+                                    {swapState.status === "connecting"
+                                      ? "Connecting..."
+                                      : swapState.status === "building"
+                                        ? "Building..."
+                                        : swapState.status === "signing"
+                                          ? "Approve..."
+                                          : `My Wallet (${turnPayload.jupiterQuote.boundedSol} SOL)`}
+                                  </button>
+                                </div>
+                              </div>
+                              {turnActionResult && (
+                                <div
+                                  style={{
+                                    marginTop: "8px",
+                                    fontSize: "12px",
+                                    color: turnActionResult.tone === "ok" ? "#4ade80" : "#f87171",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "10px",
+                                    flexWrap: "wrap",
+                                  }}
+                                >
+                                  <span>{turnActionResult.message}</span>
+                                  {turnActionResult.explorerUrl && (
                                     <a
-                                      href={swapState.explorerUrl}
+                                      href={turnActionResult.explorerUrl}
                                       target="_blank"
                                       rel="noreferrer"
                                       style={{ color: "#a5b4fc", textDecoration: "underline" }}
                                     >
-                                      View on Solana Explorer
+                                      View Onchain Tx
                                     </a>
-                                  </div>
-                                )}
-                                {isLastTurn && swapState.status === "error" && (
-                                  <div style={{ marginTop: "8px", fontSize: "12px", color: "#f87171" }}>
-                                    {swapState.message}
-                                  </div>
-                                )}
-                              </div>
-                            )}
+                                  )}
+                                </div>
+                              )}
+                              {isLastTurn && swapState.status === "sent" && swapState.explorerUrl && (
+                                <div style={{ marginTop: "8px", fontSize: "12px", color: "#4ade80", display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                                  <span>{swapState.message}</span>
+                                  <a
+                                    href={swapState.explorerUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                                  >
+                                    View on Solana Explorer
+                                  </a>
+                                </div>
+                              )}
+                              {isLastTurn && swapState.status === "error" && (
+                                <div style={{ marginTop: "8px", fontSize: "12px", color: "#f87171" }}>
+                                  {swapState.message}
+                                </div>
+                              )}
+                            </div>
+                          )}
 
-                            {turnAudit && turnAudit.copy_trade_gate === "BLOCK" && (
-                              <div className="agent-action-strip agent-action-block">
-                                <div className="agent-action-flex">
-                                  <div>
-                                    <div style={{ fontSize: "12.5px", fontWeight: 600, color: turnAudit.verdict === "INSUFFICIENT_ACTIVITY" ? "#cbd5e1" : "#f87171" }}>
-                                      Copy-Trade Blocked — Zero SOL Risked
-                                    </div>
-                                    <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginTop: "2px" }}>
-                                      Execution paused by your copy-trade guardrails. Anchor this refusal proof onchain or ask Voucha a follow-up below.
-                                    </div>
+                          {turnAudit && turnAudit.copy_trade_gate === "BLOCK" && (
+                            <div className="agent-action-strip agent-action-block">
+                              <div className="agent-action-flex">
+                                <div>
+                                  <div style={{ fontSize: "12.5px", fontWeight: 600, color: turnAudit.verdict === "INSUFFICIENT_ACTIVITY" ? "#cbd5e1" : "#f87171" }}>
+                                    Copy-Trade Blocked — Zero SOL Risked
                                   </div>
-                                  <div className="agent-action-buttons">
-                                    <button
-                                      type="button"
-                                      className="btn btn-primary btn-sm"
-                                      disabled={Boolean(autoActionBusy)}
-                                      onClick={() =>
-                                        void handleAutonomousExecute("anchor", turnAudit.wallet_address, turn.id)
-                                      }
-                                    >
-                                      {autoActionBusy === `${turn.id}:anchor`
-                                        ? "Anchoring..."
-                                        : "Auto-Anchor Refusal (Agent)"}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm"
-                                      onClick={() => {
-                                        setPayload(turnPayload);
-                                        setProofModalOpen(true);
-                                      }}
-                                    >
-                                      My Wallet Proof
-                                    </button>
+                                  <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginTop: "2px" }}>
+                                    Execution paused by your copy-trade guardrails. Anchor this refusal proof onchain or ask Voucha a follow-up below.
                                   </div>
                                 </div>
-                                {turnActionResult && (
-                                  <div
-                                    style={{
-                                      marginTop: "8px",
-                                      fontSize: "12px",
-                                      color: turnActionResult.tone === "ok" ? "#4ade80" : "#f87171",
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: "10px",
-                                      flexWrap: "wrap",
-                                    }}
-                                  >
-                                    <span>{turnActionResult.message}</span>
-                                    {turnActionResult.explorerUrl && (
-                                      <a
-                                        href={turnActionResult.explorerUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        style={{ color: "#a5b4fc", textDecoration: "underline" }}
-                                      >
-                                        View Onchain Tx
-                                      </a>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </MessageBubble>
-                        )}
-
-                        {turn.status === "complete" &&
-                          turnPayload?.suggestedFollowups &&
-                          turnPayload.suggestedFollowups.length > 0 && (
-                            <MessageFooter>
-                              <div className="agent-followup-chips">
-                                {turnPayload.suggestedFollowups.map((q) => (
+                                <div className="agent-action-buttons">
                                   <button
-                                    key={q}
                                     type="button"
-                                    className="agent-prompt-chip"
-                                    disabled={loading}
+                                    className="btn btn-primary btn-sm"
+                                    disabled={Boolean(autoActionBusy)}
+                                    onClick={() =>
+                                      void handleAutonomousExecute("anchor", turnAudit.wallet_address, turn.id)
+                                    }
+                                  >
+                                    {autoActionBusy === `${turn.id}:anchor`
+                                      ? "Anchoring..."
+                                      : "Auto-Anchor Refusal (Agent)"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
                                     onClick={() => {
-                                      void runAudit(q, strictSniperFilter ? copyLatencySec : 1);
+                                      setPayload(turnPayload);
+                                      setProofModalOpen(true);
                                     }}
                                   >
-                                    {q}
+                                    My Wallet Proof
                                   </button>
-                                ))}
+                                </div>
                               </div>
-                            </MessageFooter>
+                              {turnActionResult && (
+                                <div
+                                  style={{
+                                    marginTop: "8px",
+                                    fontSize: "12px",
+                                    color: turnActionResult.tone === "ok" ? "#4ade80" : "#f87171",
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "10px",
+                                    flexWrap: "wrap",
+                                  }}
+                                >
+                                  <span>{turnActionResult.message}</span>
+                                  {turnActionResult.explorerUrl && (
+                                    <a
+                                      href={turnActionResult.explorerUrl}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      style={{ color: "#a5b4fc", textDecoration: "underline" }}
+                                    >
+                                      View Onchain Tx
+                                    </a>
+                                  )}
+                                </div>
+                              )}
+                            </div>
                           )}
-                      </MessageContent>
-                    </Message>
-                  </div>
-                );
-              })}
-              <div ref={threadEndRef} />
-            </MessageGroup>
+                        </MessageBubble>
+                      )}
+
+                      {turn.status === "complete" &&
+                        turnPayload?.suggestedFollowups &&
+                        turnPayload.suggestedFollowups.length > 0 && (
+                          <MessageFooter>
+                            <div className="agent-followup-chips">
+                              {turnPayload.suggestedFollowups.map((q) => (
+                                <button
+                                  key={q}
+                                  type="button"
+                                  className="agent-prompt-chip"
+                                  disabled={loading}
+                                  onClick={() => {
+                                    void runAudit(q, strictSniperFilter ? copyLatencySec : 1);
+                                  }}
+                                >
+                                  {q}
+                                </button>
+                              ))}
+                            </div>
+                          </MessageFooter>
+                        )}
+                    </MessageContent>
+                  </Message>
+                </div>
+              );
+            })}
+            <div ref={threadEndRef} />
+          </MessageGroup>
+        )}
+      </div>
+
+      {/* Bottom-Anchored Standard AI Chat Composer */}
+      <div className="voucha-chat-dock">
+        {noClaimNotice && (
+          <div
+            className="flag-card"
+            style={{
+              marginBottom: "10px",
+              background: "rgba(255, 255, 255, 0.03)",
+              borderColor: "var(--border-strong)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+            }}
+          >
+            <span style={{ fontSize: "13px", color: "var(--ink-body)" }}>{noClaimNotice}</span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => setNoClaimNotice(null)}
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
-        {/* Standard Agent Chatbox */}
+        {extractedClaim && (
+          <div
+            className="flag-card"
+            style={{
+              marginBottom: "10px",
+              background: "var(--bg)",
+              borderColor: "var(--border-strong)",
+            }}
+          >
+            <div className="flag-header">
+              <span style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--ink)" }}>
+                Screenshot Claim Check
+              </span>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setExtractedClaim(null);
+                  setClaimReconciliation(null);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                gap: "10px",
+                marginTop: "10px",
+                alignItems: "end",
+              }}
+            >
+              <GlassSelect
+                label="Trading App"
+                value={extractedClaim.platform_detected}
+                options={PLATFORM_OPTIONS}
+                onValueChange={(v) =>
+                  setExtractedClaim({
+                    ...extractedClaim,
+                    platform_detected: v as DetectedTradingPlatform,
+                  })
+                }
+              />
+              <label style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                Token
+                <input
+                  className="input"
+                  style={{ height: "36px", marginTop: "5px" }}
+                  value={extractedClaim.token_symbol ?? ""}
+                  placeholder="e.g. BONK"
+                  onChange={(e) =>
+                    setExtractedClaim({
+                      ...extractedClaim,
+                      token_symbol: e.target.value,
+                    })
+                  }
+                />
+              </label>
+              <label style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
+                Claimed Profit ($)
+                <input
+                  type="number"
+                  className="input"
+                  style={{ height: "36px", marginTop: "5px" }}
+                  value={extractedClaim.claimed_pnl_usd ?? ""}
+                  placeholder="e.g. 25000"
+                  onChange={(e) =>
+                    setExtractedClaim({
+                      ...extractedClaim,
+                      claimed_pnl_usd: Number(e.target.value) || 0,
+                    })
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ height: "36px" }}
+                disabled={screenshotLoading}
+                onClick={() => void handleReconcileEditedClaim()}
+              >
+                Verify Claim
+              </button>
+            </div>
+            {claimReconciliation && (
+              <div style={{ marginTop: "10px", fontSize: "13px", color: "var(--ink-body)" }}>
+                <span
+                  className={`badge ${
+                    claimReconciliation.claim_verdict === "CLAIM_VERIFIED"
+                      ? "badge-allow"
+                      : claimReconciliation.claim_verdict === "CLAIM_EXAGGERATED"
+                        ? "badge-warn"
+                        : "badge-block"
+                  }`}
+                  style={{ marginRight: "8px" }}
+                >
+                  {claimReconciliation.claim_verdict.replaceAll("_", " ")}
+                </span>
+                {claimReconciliation.explanation}
+              </div>
+            )}
+          </div>
+        )}
+
         <form
           className="agent-composer-form"
           onSubmit={(e) => {
@@ -1257,7 +1602,7 @@ export function VouchaDashboard() {
             </div>
 
             <GlassMenu
-              placement="down-right"
+              placement="up-left"
               ariaLabel="Audit settings"
               trigger={({ open, toggle }) => (
                 <button
@@ -1311,546 +1656,10 @@ export function VouchaDashboard() {
             </GlassMenu>
           </div>
         </form>
-
-        {noClaimNotice && (
-          <div
-            className="flag-card"
-            style={{
-              marginTop: "14px",
-              marginBottom: 0,
-              background: "rgba(255, 255, 255, 0.03)",
-              borderColor: "var(--border-strong)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-            }}
-          >
-            <span style={{ fontSize: "13px", color: "var(--ink-body)" }}>{noClaimNotice}</span>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setNoClaimNotice(null)}
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Screenshot Claim Check (only appears when user uploads a PnL card) */}
-        {extractedClaim && (
-          <div
-            className="flag-card"
-            style={{
-              marginTop: "14px",
-              marginBottom: 0,
-              background: "var(--bg)",
-              borderColor: "var(--border-strong)",
-            }}
-          >
-            <div className="flag-header">
-              <span style={{ fontSize: "13.5px", fontWeight: 600, color: "var(--ink)" }}>
-                Screenshot Claim Check
-              </span>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setExtractedClaim(null);
-                  setClaimReconciliation(null);
-                }}
-              >
-                Dismiss
-              </button>
-            </div>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-                gap: "10px",
-                marginTop: "10px",
-                alignItems: "end",
-              }}
-            >
-              <GlassSelect
-                label="Trading App"
-                value={extractedClaim.platform_detected}
-                options={PLATFORM_OPTIONS}
-                onValueChange={(v) =>
-                  setExtractedClaim({
-                    ...extractedClaim,
-                    platform_detected: v as DetectedTradingPlatform,
-                  })
-                }
-              />
-              <label style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-                Token
-                <input
-                  className="input"
-                  style={{ height: "36px", marginTop: "5px" }}
-                  value={extractedClaim.token_symbol ?? ""}
-                  placeholder="e.g. BONK"
-                  onChange={(e) =>
-                    setExtractedClaim({
-                      ...extractedClaim,
-                      token_symbol: e.target.value,
-                    })
-                  }
-                />
-              </label>
-              <label style={{ fontSize: "12px", color: "var(--ink-secondary)" }}>
-                Claimed Profit ($)
-                <input
-                  type="number"
-                  className="input"
-                  style={{ height: "36px", marginTop: "5px" }}
-                  value={extractedClaim.claimed_pnl_usd ?? ""}
-                  placeholder="e.g. 25000"
-                  onChange={(e) =>
-                    setExtractedClaim({
-                      ...extractedClaim,
-                      claimed_pnl_usd: Number(e.target.value) || 0,
-                    })
-                  }
-                />
-              </label>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                style={{ height: "36px" }}
-                disabled={screenshotLoading}
-                onClick={() => void handleReconcileEditedClaim()}
-              >
-                Verify Claim
-              </button>
-            </div>
-
-            {claimReconciliation && (
-              <div style={{ marginTop: "12px", fontSize: "13px", color: "var(--ink-body)" }}>
-                <span
-                  className={`badge ${
-                    claimReconciliation.claim_verdict === "CLAIM_VERIFIED"
-                      ? "badge-allow"
-                      : claimReconciliation.claim_verdict === "CLAIM_EXAGGERATED"
-                        ? "badge-warn"
-                        : "badge-block"
-                  }`}
-                  style={{ marginRight: "8px" }}
-                >
-                  {claimReconciliation.claim_verdict.replaceAll("_", " ")}
-                </span>
-                {claimReconciliation.explanation}
-              </div>
-            )}
-          </div>
-        )}
-      </section>
-
-      {error && <div className="error-box">{error}</div>}
-
-      {conversation.length === 0 && !loading && !error && (
-        <section className="panel" style={{ textAlign: "center", padding: "36px 24px" }}>
-          <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--ink)", marginBottom: "8px" }}>
-            Ready to check a Solana wallet
-          </div>
-          <p style={{ fontSize: "13.5px", color: "var(--ink-secondary)", maxWidth: "52ch", margin: "0 auto 14px" }}>
-            Ask Voucha in plain English, paste a Solana wallet, or upload a PnL screenshot. Voucha reconciles live CoinGecko data, shows its tool trace, and routes bounded Jupiter quotes or blocks staged PnL.
-          </p>
-          <div className="agent-quick-prompts">
-            {[
-              "Audit Naruza with 0.05 SOL",
-              "Check if Oracle Dev is safe to copy",
-              "Inspect Cupsey at 5s speed",
-            ].map((samplePrompt) => (
-              <button
-                key={samplePrompt}
-                type="button"
-                className="agent-prompt-chip"
-                onClick={() => {
-                  void runAudit(samplePrompt, strictSniperFilter ? copyLatencySec : 1);
-                }}
-              >
-                {samplePrompt}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {payload && audit && verdict && (
-        <>
-          {/* 3-Second Instant Verdict Hero */}
-          <section className={`verdict-banner ${verdict.banner}`}>
-            <div style={{ minWidth: 0, flex: "1 1 320px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                <span className={`badge ${verdict.badge}`} style={{ fontSize: "12.5px", padding: "4px 11px" }}>
-                  {verdict.label}
-                </span>
-                {payload.identity?.displayName && (
-                  <span style={{ fontSize: "15px", fontWeight: 600, color: "var(--ink)" }}>
-                    {payload.identity?.displayName}
-                  </span>
-                )}
-              </div>
-
-              <p
-                style={{
-                  margin: "8px 0 10px",
-                  fontSize: "14px",
-                  color: "var(--ink-body)",
-                  lineHeight: 1.5,
-                }}
-              >
-                {verdict.headline}
-              </p>
-
-              <button
-                type="button"
-                className="copy-pill mono-copy"
-                onClick={() => copyValue("wallet", audit.wallet_address)}
-                title="Copy full wallet address"
-              >
-                <span>{shorten(audit.wallet_address, 10, 8)}</span>
-                <span style={{ color: "var(--ink-muted)", fontFamily: "var(--font-sans)" }}>
-                  {copiedKey === "wallet" ? "Copied" : "Copy"}
-                </span>
-              </button>
-            </div>
-
-            <div className="verdict-actions">
-              <a
-                className="btn btn-sm"
-                href={`https://t.me/thevouchabot?start=watch_${encodeURIComponent(audit.wallet_address)}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Receive private Telegram alerts if this trader degrades"
-              >
-                Watch in Telegram
-              </a>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setProofModalOpen(true)}
-              >
-                Technical Proof
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleShareAuditLink}>
-                {copiedKey === "audit-link" ? "Link Copied" : "Copy Audit Link"}
-              </button>
-            </div>
-          </section>
-
-          {/* 4 Simple Metrics with Liquid Glass "?" Tooltips */}
-          <section className="kpi-grid">
-            <div className="kpi-card">
-              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span>Reported Profit</span>
-                <GlassTooltip
-                  label="About Reported Profit"
-                  content="Total realized PnL shown on standard trackers before removing free dev tokens or wash trades."
-                />
-              </div>
-              <div className="kpi-value">{fmtUsd(audit.headline_realized_pnl_usd)}</div>
-              <div className="kpi-sub">What trackers display</div>
-            </div>
-
-            <div className="kpi-card">
-              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span>Real Profit</span>
-                <GlassTooltip
-                  label="About Real Profit"
-                  content="Profit verified from tokens actually bought and sold organically on Solana DEXs."
-                />
-              </div>
-              <div className="kpi-value" style={{ color: verdict.pnlColor }}>
-                {fmtUsd(audit.organic_realized_pnl_usd)}
-              </div>
-              <div className="kpi-sub">After removing fake volume</div>
-            </div>
-
-            <div className="kpi-card">
-              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span>Real Profit Share</span>
-                <GlassTooltip
-                  label="About Real Profit Share (ORPR)"
-                  content="Organic Profit Ratio (ORPR). Wallets need at least 70% real profit to pass our veracity check."
-                />
-              </div>
-              <div className="kpi-value">{(audit.organic_profit_ratio * 100).toFixed(1)}%</div>
-              <div
-                className="provenance-bar"
-                title="Green: Real profit | Red: Free/transferred tokens | Amber: Wash trades"
-              >
-                <div style={{ width: `${organicPct}%`, background: "var(--verified)" }} />
-                <div style={{ width: `${seededPct}%`, background: "var(--refuse)" }} />
-                <div style={{ width: `${washPct}%`, background: "var(--warning)" }} />
-              </div>
-            </div>
-
-            <div className="kpi-card">
-              <div className="kpi-label" style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                <span>Time to Copy</span>
-                <GlassTooltip
-                  label="About Time to Copy"
-                  content={`Median time this wallet holds a token before selling. Needs at least ${audit.required_min_copy_window_sec}s for your ${copyLatencySec}s copy speed.`}
-                />
-              </div>
-              <div className="kpi-value">
-                {fmtHold(audit.median_copy_window_sec)}
-              </div>
-              <div className="kpi-sub">Needs {audit.required_min_copy_window_sec}s+ to copy</div>
-            </div>
-          </section>
-
-          {/* Plain-English Findings */}
-          <section className="panel" style={{ marginBottom: "16px" }}>
-            {(() => {
-              const grouped = groupHumanFlags(audit.flags);
-              const isSafe = audit.verdict === "VERIFIED_COPYABLE";
-              return (
-                <>
-                  <div className="panel-heading">
-                    <span>What We Found</span>
-                    <span className="meta-kv">
-                      {isSafe
-                        ? "0 blocking flags"
-                        : grouped.length === 0
-                          ? "All clear"
-                          : `${grouped.length} issue${grouped.length > 1 ? "s" : ""}`}
-                    </span>
-                  </div>
-
-                  {isSafe ? (
-                    <>
-                      <div
-                        className="flag-card"
-                        style={{
-                          background: "var(--verified-bg)",
-                          borderColor: "var(--verified-border)",
-                          marginBottom: grouped.length > 0 ? "10px" : 0,
-                        }}
-                      >
-                        <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
-                          Passed all copy-trade checks — {(audit.organic_profit_ratio * 100).toFixed(1)}% of profits came from real DEX buys with a copyable hold window.
-                        </div>
-                      </div>
-                      {grouped.length > 0 && (
-                        <details className="minor-notes-details">
-                          <summary className="minor-notes-summary">
-                            Minor non-blocking notes already filtered out ({grouped.length})
-                          </summary>
-                          <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "10px" }}>
-                            {grouped.map((detail) => (
-                              <div key={detail.key} className="flag-card" style={{ marginBottom: 0 }}>
-                                <div className="flag-header">
-                                  <span style={{ fontSize: "13px", fontWeight: 500, color: "var(--ink-body)" }}>
-                                    {detail.title}
-                                  </span>
-                                  <GlassTooltip label="Technical flag code" content={detail.technical} />
-                                </div>
-                                <div className="flag-desc" style={{ color: "var(--ink-secondary)" }}>
-                                  {detail.summary}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </details>
-                      )}
-                    </>
-                  ) : audit.verdict === "INSUFFICIENT_ACTIVITY" ? (
-                    <div
-                      className="flag-card"
-                      style={{
-                        borderColor: "var(--border-strong)",
-                        background: "rgba(255, 255, 255, 0.03)",
-                        marginBottom: 0,
-                      }}
-                    >
-                      <div className="flag-desc" style={{ color: "var(--ink-body)", fontWeight: 500 }}>
-                        Not enough recent Solana DEX trading volume to classify — this wallet appears to mostly hold assets or make occasional swaps.
-                      </div>
-                    </div>
-                  ) : grouped.length === 0 ? (
-                    <div
-                      className="flag-card"
-                      style={{
-                        background: "var(--verified-bg)",
-                        borderColor: "var(--verified-border)",
-                        marginBottom: 0,
-                      }}
-                    >
-                      <div className="flag-desc" style={{ color: "#4ade80", fontWeight: 500 }}>
-                        Clean wallet — no free dev transfers, wash loops, or uncopyable sniper behavior found.
-                      </div>
-                    </div>
-                  ) : (
-                    grouped.map((detail) => (
-                      <div key={detail.key} className="flag-card">
-                        <div className="flag-header">
-                          <span
-                            className={`flag-title ${detail.severity === "warn" ? "flag-title-warn" : ""}`}
-                            style={{ fontSize: "13.5px", fontWeight: 600 }}
-                          >
-                            {detail.title}
-                          </span>
-                          <GlassTooltip label="Technical flag code" content={detail.technical} />
-                        </div>
-                        <div className="flag-desc">{detail.summary}</div>
-                      </div>
-                    ))
-                  )}
-                </>
-              );
-            })()}
-          </section>
-
-          {/* Clean Token Breakdown */}
-          <section className="panel" style={{ padding: 0, overflow: "hidden" }}>
-            <div
-              style={{
-                padding: "16px 20px",
-                borderBottom: "1px solid var(--border)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: "12px",
-              }}
-            >
-              <span style={{ fontSize: "14px", fontWeight: 500, color: "var(--ink)" }}>
-                Top Tokens Checked ({audit.token_breakdowns.length})
-              </span>
-              <button
-                type="button"
-                className="caption-link-btn"
-                onClick={() => setProofModalOpen(true)}
-              >
-                Learn more ›
-              </button>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Token</th>
-                    <th>Launchpad</th>
-                    <th className="num-col">Reported</th>
-                    <th className="num-col">Real Profit</th>
-                    <th className="num-col">Hold Time</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {audit.token_breakdowns.slice((tokenPage - 1) * 10, tokenPage * 10).map((tok) => (
-                    <tr key={tok.token_mint}>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{tok.symbol}</div>
-                        <div className="mono-copy" style={{ fontSize: "11px", color: "var(--ink-muted)" }}>
-                          {shorten(tok.token_mint, 6, 4)}
-                        </div>
-                      </td>
-                      <td style={{ fontSize: "12.5px", color: "var(--ink-secondary)" }}>
-                        {tok.launchpad ?? "Solana DEX"}
-                      </td>
-                      <td className="num-col">{fmtUsd(tok.headline_realized_pnl_usd)}</td>
-                      <td
-                        className="num-col"
-                        style={{
-                          color: tok.organic_realized_pnl_usd > 0 ? "#4ade80" : "#f87171",
-                          fontWeight: 500,
-                        }}
-                      >
-                        {fmtUsd(tok.organic_realized_pnl_usd)}
-                      </td>
-                      <td className="num-col">
-                        {tok.copy_window_sec !== null ? `${tok.copy_window_sec}s` : "No buy"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <MotionPagination
-              currentPage={tokenPage}
-              totalItems={audit.token_breakdowns.length}
-              pageSize={10}
-              onPageChange={setTokenPage}
-              ariaLabel="Top tokens pagination"
-            />
-          </section>
-
-              {agentWallet && (
-            <section className="panel agent-wallet-panel" style={{ marginBottom: "16px" }}>
-              <div className="panel-heading" style={{ marginBottom: "10px" }}>
-                <span>Scoped Autonomous Agent Wallet</span>
-                <span className="meta-kv">
-                  {agentWallet.status.configured && agentWallet.status.publicKey ? (
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
-                      <span>
-                        {`${agentWallet.status.publicKey.slice(0, 6)}...${agentWallet.status.publicKey.slice(-4)} · ${agentWallet.status.network === "solana-mainnet" ? "Solana Mainnet" : "Solana Devnet"}`}
-                      </span>
-                      <a href="/app/settings" style={{ color: "#a5b4fc", textDecoration: "underline" }}>
-                        Manage Permissions
-                      </a>
-                    </span>
-                  ) : (
-                    <a href="/app/settings" style={{ color: "#a5b4fc", textDecoration: "underline" }}>
-                      Set Up Agent in &lt; 2 Mins &rarr;
-                    </a>
-                  )}
-                </span>
-              </div>
-              <div className="agent-wallet-stats">
-                <div className="agent-wallet-stat">
-                  <span>Agent Balance</span>
-                  <strong>
-                    {agentWallet.status.solBalance !== null
-                      ? `${agentWallet.status.solBalance.toFixed(4)} SOL`
-                      : "—"}
-                  </strong>
-                </div>
-                <div className="agent-wallet-stat">
-                  <span>Per-Trade Cap</span>
-                  <strong>{agentWallet.status.maxPerTradeSol} SOL</strong>
-                </div>
-                <div className="agent-wallet-stat">
-                  <span>24h Budget Left</span>
-                  <strong>
-                    {agentWallet.status.remainingDailySol.toFixed(3)} / {agentWallet.status.maxDailySol} SOL
-                  </strong>
-                </div>
-                <div className="agent-wallet-stat">
-                  <span>Active Mandates</span>
-                  <strong>{agentWallet.status.activeMandateCount}</strong>
-                </div>
-              </div>
-              {agentWallet.executions.length > 0 && (
-                <div className="agent-ledger-list">
-                  {agentWallet.executions.slice(0, 5).map((ex) => (
-                    <div key={ex.id} className="agent-ledger-row">
-                      <span>
-                        <strong>{ex.displayName}</strong> · {ex.outputSummary}
-                      </span>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-                        <span style={{ color: "var(--ink-muted)" }}>{ex.status}</span>
-                        {ex.explorerUrl && (
-                          <a
-                            href={ex.explorerUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{ color: "#a5b4fc", textDecoration: "underline" }}
-                          >
-                            Explorer
-                          </a>
-                        )}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
+      </div>
 
       {/* Liquid Glass Technical Proof Modal (morphs into compact Anchored modal after signing) */}
+      {payload && audit && (
           <GlassModal
             open={proofModalOpen}
             onClose={() => {
@@ -2108,7 +1917,6 @@ export function VouchaDashboard() {
               </div>
             )}
           </GlassModal>
-        </>
       )}
     </div>
   );
