@@ -18,9 +18,10 @@ import { getX402RpcUrl, x402ReplayStore } from "@/lib/x402-replay-store";
 
 export async function GET(
   request: NextRequest,
-  context: { params: { wallet: string } },
+  context: { params: Promise<{ wallet: string }> },
 ) {
-  const rawWallet = context.params.wallet?.trim() ?? "";
+  const { wallet: paramWallet } = await context.params;
+  const rawWallet = paramWallet?.trim() ?? "";
   const wallet = (await resolveWalletFromTextOrRegistry(rawWallet)) ?? rawWallet;
   if (!wallet || wallet.length < 32 || wallet.length > 64) {
     return NextResponse.json(
