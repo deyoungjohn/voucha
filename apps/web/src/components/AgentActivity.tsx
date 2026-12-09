@@ -29,59 +29,6 @@ export interface AgentActivityProps {
   maxHeight?: number;
 }
 
-function TraceIcon({ kind }: { kind: VouchaTraceKind }) {
-  switch (kind) {
-    case "thinking":
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.5" strokeDasharray="2.5 2" />
-          <circle cx="8" cy="8" r="1.8" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case "search":
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <circle cx="7" cy="7" r="4.25" />
-          <path d="M10.2 10.2L13.5 13.5" strokeLinecap="round" />
-        </svg>
-      );
-    case "read":
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <rect x="3" y="2.5" width="10" height="11" rx="1.5" />
-          <path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" strokeLinecap="round" />
-        </svg>
-      );
-    case "run":
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <path d="M4.5 5l3 3-3 3M9 11h3" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "warn":
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <path d="M8 2.5L14 13H2L8 2.5Z" strokeLinejoin="round" />
-          <path d="M8 6.3v3" strokeLinecap="round" />
-          <circle cx="8" cy="11.2" r="0.65" fill="currentColor" stroke="none" />
-        </svg>
-      );
-    case "blocked":
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M4.3 4.3l7.4 7.4" strokeLinecap="round" />
-        </svg>
-      );
-    default:
-      return (
-        <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-          <path d="M3.5 8.2l3 3 6-6.2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-  }
-}
-
 function formatDuration(sec: number): string {
   const safe = Math.max(0.1, sec);
   if (safe < 10) return `${safe.toFixed(1)}s`;
@@ -223,9 +170,6 @@ export function AgentActivity({
                 className={`beui-row beui-row-${item.kind}`}
                 style={{ animationDelay: `${Math.min(idx * 45, 240)}ms` }}
               >
-                <span className={`beui-row-icon beui-icon-${item.kind}`}>
-                  <TraceIcon kind={item.kind} />
-                </span>
                 <div className="beui-row-body">
                   <div className="beui-row-head">
                     <span className="beui-row-label">{item.label}</span>
