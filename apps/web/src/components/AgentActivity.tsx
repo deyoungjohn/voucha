@@ -19,6 +19,52 @@ export interface VouchaActivityItem {
   meta?: string;
 }
 
+export interface AgentProgressProps {
+  label?: string;
+  startedAtMs?: number;
+}
+
+/**
+ * BeUI-inspired AgentProgress loading indicator
+ * (modeled after beui.dev/components/agents/loading-states/agent-progress):
+ * animated monochrome activity glyph + shimmering label + live elapsed timer.
+ */
+export function AgentProgress({
+  label = "Working…",
+  startedAtMs,
+}: AgentProgressProps) {
+  const mountStartRef = useRef<number>(startedAtMs ?? Date.now());
+  const [elapsedSec, setElapsedSec] = useState<number>(0);
+
+  useEffect(() => {
+    const origin = startedAtMs ?? mountStartRef.current;
+    const tick = () => {
+      setElapsedSec(Math.max(0, (Date.now() - origin) / 1000));
+    };
+    tick();
+    const id = window.setInterval(tick, 100);
+    return () => window.clearInterval(id);
+  }, [startedAtMs]);
+
+  return (
+    <span className="beui-agent-progress">
+      <span className="beui-progress-glyph" aria-hidden="true">
+        <span className="beui-glyph-cell" style={{ animationDelay: "0ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "120ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "240ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "360ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "480ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "600ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "720ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "840ms" }} />
+        <span className="beui-glyph-cell" style={{ animationDelay: "960ms" }} />
+      </span>
+      <span className="beui-shimmer-text">{label}</span>
+      <span className="beui-progress-timer">{elapsedSec.toFixed(1)}s</span>
+    </span>
+  );
+}
+
 export interface AgentActivityProps {
   items: VouchaActivityItem[];
   status: "working" | "complete";
@@ -27,6 +73,7 @@ export interface AgentActivityProps {
   defaultOpen?: boolean;
   collapseOnComplete?: boolean;
   maxHeight?: number;
+  startedAtMs?: number;
 }
 
 function formatDuration(sec: number): string {
@@ -42,15 +89,17 @@ function formatDuration(sec: number): string {
 /**
  * BeUI-inspired Agent Activity disclosure & live trace stream
  * (modeled after beui.dev/components/agents/agent-activity).
+ * Closed by default after completion so the conversation stays scannable.
  */
 export function AgentActivity({
   items,
   status,
   durationSec = 0,
   activeLabel = "Running the agent trace…",
-  defaultOpen = true,
-  collapseOnComplete = false,
+  defaultOpen = false,
+  collapseOnComplete = true,
   maxHeight = 260,
+  startedAtMs,
 }: AgentActivityProps) {
   const baseId = useId();
   const triggerId = `${baseId}-trigger`;
@@ -92,10 +141,20 @@ export function AgentActivity({
   ).length;
   const toolCount = Math.max(0, items.length - reasoningCount);
 
-  const summaryText =
-    toolCount > 0
-      ? `${toolCount} tool ${toolCount === 1 ? "call" : "calls"} · ${reasoningCount} reasoning ${reasoningCount === 1 ? "step" : "steps"}${durationSec > 0 ? ` · ${formatDuration(durationSec)}` : ""}`
-      : `Completed ${items.length} ${items.length === 1 ? "step" : "steps"}${durationSec > 0 ? ` · ${formatDuration(durationSec)}` : ""}`;
+  const summaryParts: string[] = [];
+  if (toolCount > 0) {
+    summaryParts.push(`${toolCount} tool ${toolCount === 1 ? "call" : "calls"}`);
+  }
+  if (reasoningCount > 0) {
+    summaryParts.push(`${reasoningCount} reasoning ${reasoningCount === 1 ? "step" : "steps"}`);
+  }
+  if (summaryParts.length === 0) {
+    summaryParts.push(`Completed ${items.length} ${items.length === 1 ? "step" : "steps"}`);
+  }
+  if (durationSec > 0) {
+    summaryParts.push(formatDuration(durationSec));
+  }
+  const summaryText = summaryParts.join(" · ");
 
   const maskImage =
     capped && expanded
@@ -112,8 +171,7 @@ export function AgentActivity({
     >
       {working ? (
         <div id={triggerId} role="status" className="beui-activity-trigger beui-activity-working">
-          <span className="beui-pulse-dot" aria-hidden="true" />
-          <span className="beui-shimmer-text">{activeLabel}</span>
+          <AgentProgress label={activeLabel} startedAtMs={startedAtMs} />
         </div>
       ) : (
         <button
