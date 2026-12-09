@@ -469,6 +469,10 @@ export function AgentSettingsView() {
   const { settings, wallet, privy } = data;
   const isActive = settings.delegationStatus === "ACTIVE";
   const isPaused = settings.delegationStatus === "PAUSED";
+  const isPrivyConnected =
+    settings.walletProvider === "privy_tee" && Boolean(settings.agentPublicKey);
+  const isTelegramConnected = Boolean(settings.notifications.telegramLinked);
+  const isIdentityConnected = isPrivyConnected || isTelegramConnected;
 
   const tabs: Array<{ id: SettingsTabId; label: string; count?: number }> = [
     { id: "setup", label: "Setup" },
@@ -508,6 +512,40 @@ export function AgentSettingsView() {
             Dismiss
           </button>
         </div>
+      )}
+
+      {/* PERSISTENCE IDENTITY GATE: Sign In (Privy) OR Telegram Bot */}
+      {!isIdentityConnected && (
+        <section className="card settings-auth-gate" role="region" aria-label="Sign in to persist settings">
+          <div className="settings-auth-gate-copy">
+            <div className="settings-auth-gate-title">Sign in or connect Telegram to save persistent settings</div>
+            <p className="settings-auth-gate-sub">
+              Your guardrails, copy-trade mandates, and execution mode are locked until tied to a real account. Choose one of the two supported identity methods:
+            </p>
+          </div>
+          <div className="settings-auth-gate-actions">
+            <PrivyOnboardingControl
+              onSynced={loadState}
+              onBanner={setBanner}
+              showUnavailableHint={true}
+            />
+            <a
+              href={`https://t.me/thevouchabot?start=link_${encodeURIComponent(settings.userId)}`}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() =>
+                void patchSettings(
+                  { notifications: { telegramLinked: true } },
+                  "Linked @thevouchabot — your agent settings now persist to your Telegram identity.",
+                )
+              }
+            >
+              <GlassButton variant="default" size="sm">
+                Connect via Telegram (@thevouchabot)
+              </GlassButton>
+            </a>
+          </div>
+        </section>
       )}
 
       {/* COMPACT TRUST & KILL-SWITCH BAR */}
@@ -568,7 +606,7 @@ export function AgentSettingsView() {
             <div className="settings-mode-toggle">
               <button
                 type="button"
-                className={`settings-mode-btn ${settings.executionMode === "paper" ? "is-active" : ""}`}
+                disabled={!isIdentityConnected} className={`settings-mode-btn ${settings.executionMode === "paper" ? "is-active" : ""}`}
                 onClick={() =>
                   patchSettings({ executionMode: "paper" }, "Paper / Simulation Mode enabled (0 SOL risked).")
                 }
@@ -577,7 +615,7 @@ export function AgentSettingsView() {
               </button>
               <button
                 type="button"
-                className={`settings-mode-btn ${settings.executionMode === "live" ? "is-active" : ""}`}
+                disabled={!isIdentityConnected} className={`settings-mode-btn ${settings.executionMode === "live" ? "is-active" : ""}`}
                 onClick={() =>
                   patchSettings({ executionMode: "live" }, "Live Mainnet Execution enabled.")
                 }
@@ -631,6 +669,7 @@ export function AgentSettingsView() {
             <div className="settings-fund-select">
               <GlassSelect
                 ariaLabel="Deposit amount"
+                disabled={!isIdentityConnected}
                 value={fundAmountSol}
                 options={FUND_AMOUNT_OPTIONS}
                 onValueChange={(val) => setFundAmountSol(val)}
@@ -660,7 +699,7 @@ export function AgentSettingsView() {
               <GlassButton
                 variant="primary"
                 size="sm"
-                disabled={busyAction !== null}
+                disabled={!isIdentityConnected || busyAction !== null}
                 onClick={() =>
                   wallet.configured ? handleDelegationAction("resume") : handleProvisionVault()
                 }
@@ -671,7 +710,7 @@ export function AgentSettingsView() {
             <button
               type="button"
               className="settings-danger-btn"
-              disabled={busyAction !== null || settings.delegationStatus === "REVOKED"}
+              disabled={!isIdentityConnected || busyAction !== null || settings.delegationStatus === "REVOKED"}
               onClick={() => handleDelegationAction("revoke")}
             >
               Revoke Signer
@@ -730,7 +769,7 @@ export function AgentSettingsView() {
                 <GlassButton
                   variant={wallet.configured ? "default" : "primary"}
                   size="sm"
-                  disabled={busyAction !== null}
+                  disabled={!isIdentityConnected || busyAction !== null}
                   onClick={() => handleProvisionVault()}
                 >
                   {busyAction === "provision"
@@ -843,7 +882,7 @@ export function AgentSettingsView() {
                 <GlassButton
                   variant="primary"
                   size="sm"
-                  disabled={busyAction !== null}
+                  disabled={!isIdentityConnected || busyAction !== null}
                   onClick={() => handleProvisionVault()}
                 >
                   {isActive ? "Active & Ready" : "Approve & Activate"}
@@ -856,7 +895,7 @@ export function AgentSettingsView() {
 
       {/* TAB 2: GUARDRAILS & VERACITY RULES */}
       {activeTab === "guardrails" && (
-        <div className="settings-two-col" role="tabpanel">
+        <div className={`settings-two-col ${!isIdentityConnected ? "settings-locked-surface" : ""}`} role="tabpanel" aria-disabled={!isIdentityConnected}>
           <section className="card settings-panel">
             <div className="settings-section-head">
               <div>
@@ -1045,7 +1084,7 @@ export function AgentSettingsView() {
 
       {/* TAB 3: TELEGRAM ALERTS & ACTIVE MANDATES */}
       {activeTab === "alerts" && (
-        <div className="settings-two-col" role="tabpanel">
+        <div className={`settings-two-col ${!isIdentityConnected ? "settings-locked-surface" : ""}`} role="tabpanel" aria-disabled={!isIdentityConnected}>
           <section className="card settings-panel">
             <div className="settings-section-head">
               <div>

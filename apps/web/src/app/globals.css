@@ -4856,3 +4856,76 @@ tr:last-child td {
     width: 100%;
   }
 }
+
+/* Position-aware GlassSelect vertical flip & horizontal alignment */
+.lg-select-menu-down {
+  top: calc(100% + 8px);
+  bottom: auto;
+  transform-origin: top center;
+}
+
+.lg-select-menu-up {
+  top: auto !important;
+  bottom: calc(100% + 8px) !important;
+  transform-origin: bottom center;
+}
+
+.lg-select-menu-align-left {
+  left: 0 !important;
+  right: auto !important;
+}
+
+.lg-select-menu-align-right {
+  right: 0 !important;
+  left: auto !important;
+}
+
+/* Settings Identity Persistence Gate */
+.settings-auth-gate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 16px 18px;
+  margin-bottom: 16px;
+  border-color: rgba(113, 112, 255, 0.36);
+  background: rgba(94, 106, 210, 0.08);
+}
+
+.settings-auth-gate-copy {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.settings-auth-gate-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.settings-auth-gate-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.settings-auth-gate-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-locked-surface {
+  opacity: 0.52;
+  pointer-events: none;
+  user-select: none;
+}
+
+.settings-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
