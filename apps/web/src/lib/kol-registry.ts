@@ -143,24 +143,39 @@ export async function lookupKolByAddress(walletAddress: string): Promise<KolRegi
   return state.byAddress.get(walletAddress) ?? null;
 }
 
-export async function lookupKolByQuery(query: string): Promise<KolRegistryRecord | null> {
+export async function lookupAllKolsInQuery(
+  query: string,
+  limit = 2,
+): Promise<KolRegistryRecord[]> {
   const cleaned = query.trim().toLowerCase().replace(/^@/, "");
-  if (!cleaned || cleaned.length < 2) return null;
+  if (!cleaned || cleaned.length < 2) return [];
   const state = await getRegistryState();
 
   const exact = state.byLowerTerm.get(cleaned);
-  if (exact) return exact;
+  if (exact) return [exact];
+
+  const found: Array<{ index: number; record: KolRegistryRecord }> = [];
+  const seenAddrs = new Set<string>();
 
   // Word-boundary scan across natural language prompt (longest handle first)
   for (const { term, record } of state.sortedTermsDesc) {
-    if (term.length < 3) continue;
+    if (term.length < 3 || seenAddrs.has(record.walletAddress)) continue;
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`(?:^|[\\s@'"(\\[,/])${escaped}(?:$|[\\s'".,!?)\\]/])`, "i");
-    if (re.test(cleaned)) {
-      return record;
+    const re = new RegExp(`(?:^|[\\s@'"(\\[,/])(${escaped})(?:$|[\\s'".,!?)\\]/])`, "i");
+    const match = re.exec(cleaned);
+    if (match) {
+      seenAddrs.add(record.walletAddress);
+      found.push({ index: match.index, record });
+      if (found.length >= limit) break;
     }
   }
-  return null;
+
+  return found.sort((a, b) => a.index - b.index).map((item) => item.record);
+}
+
+export async function lookupKolByQuery(query: string): Promise<KolRegistryRecord | null> {
+  const matches = await lookupAllKolsInQuery(query, 1);
+  return matches[0] ?? null;
 }
 
 export async function resolveWalletFromTextOrRegistry(input: string): Promise<string | null> {

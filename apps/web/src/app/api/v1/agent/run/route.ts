@@ -7,6 +7,7 @@ import {
   USDC_MINTS,
 } from "@voucha/solana";
 import {
+  buildComparisonSnapshot,
   fmtImpactPct,
   planAgentIntent,
   synthesizeAgentReasoning,
@@ -69,7 +70,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  // Stage 1: Strict-schema Gemini 2.5 Flash planner + server-side validation
+  // Stage 1: Strict-schema Gemini 2.5 Flash planner (with OpenRouter fallback) + server-side validation
   const plan = await planAgentIntent({
     prompt: (body.prompt ?? "").trim(),
     explicitWallet: body.walletAddress,
@@ -83,20 +84,47 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Include a Solana wallet address or a known trader name (e.g. Naruza, Cupsey, Oracle Dev) in your request.",
+          "Include a Solana wallet address, a .sol domain, or a known trader name (e.g. Naruza, Cupsey, Toxic weast) in your request.",
       },
       { status: 400 },
     );
   }
 
   try {
-    // Stage 2: Execute verified CoinGecko API forensic audit + Dual-Gate math
-    const { audit, mode } = await resolveWalletAudit(plan.walletAddress, plan.copyLatencySec);
-    const identity = await resolveSolanaIdentityWithRegistry(plan.walletAddress, {
-      skipRemoteLookup: mode === "showcase",
-    });
-    await recordLeaderboardAudit(audit, identity);
+    const shouldCompare = Boolean(
+      plan.compareWalletAddress && plan.compareWalletAddress !== plan.walletAddress,
+    );
 
+    // Stage 2: Execute verified CoinGecko API forensic audit(s) + Dual-Gate math
+    const [primaryResult, secondaryResult] = await Promise.all([
+      (async () => {
+        const { audit, mode } = await resolveWalletAudit(
+          plan.walletAddress!,
+          plan.copyLatencySec,
+        );
+        const identity = await resolveSolanaIdentityWithRegistry(plan.walletAddress!, {
+          skipRemoteLookup: mode === "showcase",
+        });
+        await recordLeaderboardAudit(audit, identity);
+        return { audit, mode, identity };
+      })(),
+      shouldCompare
+        ? (async () => {
+            const { audit, mode } = await resolveWalletAudit(
+              plan.compareWalletAddress!,
+              plan.copyLatencySec,
+            );
+            const identity = await resolveSolanaIdentityWithRegistry(
+              plan.compareWalletAddress!,
+              { skipRemoteLookup: mode === "showcase" },
+            );
+            await recordLeaderboardAudit(audit, identity);
+            return { audit, mode, identity };
+          })()
+        : Promise.resolve(null),
+    ]);
+
+    const { audit, mode, identity } = primaryResult;
     const { memoText, receiptHash } = encodeSolanaMemoReceipt(audit);
     const groundedReport = formatGroundedForensicReport(audit);
 
@@ -120,10 +148,23 @@ export async function POST(request: NextRequest) {
     // Stage 3: Strict-schema Gemini 2.5 Flash grounded reasoning + follow-up actions
     const reasoning = await synthesizeAgentReasoning({
       audit,
-      displayName: identity.displayName,
+      identity,
       plan,
       jupiterQuote,
+      comparison: secondaryResult
+        ? { audit: secondaryResult.audit, identity: secondaryResult.identity }
+        : null,
     });
+
+    const comparisonPayload = secondaryResult
+      ? {
+          primary: buildComparisonSnapshot(audit, identity.displayName),
+          secondary: buildComparisonSnapshot(
+            secondaryResult.audit,
+            secondaryResult.identity.displayName,
+          ),
+        }
+      : null;
 
     return NextResponse.json(
       {
@@ -135,10 +176,15 @@ export async function POST(request: NextRequest) {
         memoReceipt: memoText,
         receiptHash,
         groundedReport,
+        agentAction: plan.action,
         agentPlan: plan.planSummary,
+        activeQuestion: plan.focusQuestion,
+        plannerModel: plan.plannerModel,
+        reasoningModel: reasoning.reasoningModel,
         agentMemo: reasoning.summary,
         agentTrace: reasoning.logicSteps,
         suggestedFollowups: reasoning.suggestedFollowups,
+        comparison: comparisonPayload,
         jupiterQuote,
       },
       { status: 200 },

@@ -39,6 +39,19 @@ interface AgentJupiterQuote {
   routeCount: number;
 }
 
+interface AgentComparisonSnapshot {
+  walletAddress: string;
+  displayName: string;
+  verdictLabel: string;
+  verdict: VouchaAuditResult["verdict"];
+  copyTradeGate: VouchaAuditResult["copy_trade_gate"];
+  realProfitUsd: string;
+  reportedProfitUsd: string;
+  realProfitShare: string;
+  medianHoldTime: string;
+  transferredTokenCount: number;
+}
+
 interface AuditApiPayload {
   mode: "live" | "showcase";
   paymentMode: string;
@@ -48,10 +61,18 @@ interface AuditApiPayload {
   memoReceipt: string;
   receiptHash: string;
   groundedReport: string;
+  agentAction?: string;
   agentPlan?: string;
+  activeQuestion?: string;
+  plannerModel?: string;
+  reasoningModel?: string;
   agentTrace?: AgentLogicStep[];
   agentMemo?: string;
   suggestedFollowups?: string[];
+  comparison?: {
+    primary: AgentComparisonSnapshot;
+    secondary: AgentComparisonSnapshot;
+  } | null;
   jupiterQuote?: AgentJupiterQuote | null;
 }
 
@@ -301,6 +322,8 @@ export function VouchaDashboard() {
   const [tokenPage, setTokenPage] = useState<number>(1);
   const [noClaimNotice, setNoClaimNotice] = useState<string | null>(null);
   const [followupInput, setFollowupInput] = useState<string>("");
+  const [activeFollowupLabel, setActiveFollowupLabel] = useState<string | null>(null);
+  const agentPanelRef = useRef<HTMLElement | null>(null);
   const [swapState, setSwapState] = useState<{
     status: "idle" | AnchorStage | "sent" | "error";
     message?: string;
@@ -851,14 +874,54 @@ export function VouchaDashboard() {
 
           {/* Voucha Agent Decision Memo + Interactive Actions + Logic Trace */}
           {(payload.agentMemo || (payload.agentTrace && payload.agentTrace.length > 0)) && (
-            <section className="panel agent-trace-panel" style={{ marginBottom: "16px" }}>
+            <section ref={agentPanelRef} className="panel agent-trace-panel" style={{ marginBottom: "16px" }}>
               <div className="panel-heading" style={{ marginBottom: "10px" }}>
                 <span>Agent Reasoning &amp; Action</span>
                 <span className="meta-kv">Data by CoinGecko API</span>
               </div>
 
+              {loading && activeFollowupLabel && (
+                <div className="agent-live-status">
+                  Running agent request: <strong>{activeFollowupLabel}</strong>…
+                </div>
+              )}
               {payload.agentMemo && (
                 <p className="agent-memo-text">{payload.agentMemo}</p>
+              )}
+              {payload.comparison && (
+                <div className="agent-compare-grid">
+                  {[payload.comparison.primary, payload.comparison.secondary].map((trader, idx) => (
+                    <div key={trader.walletAddress} className="agent-compare-card">
+                      <div className="agent-compare-head">
+                        <div>
+                          <div className="agent-compare-name">{trader.displayName}</div>
+                          <div className="agent-compare-sub">{trader.verdictLabel}</div>
+                        </div>
+                        {idx === 1 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={loading}
+                            onClick={() => {
+                              setActiveFollowupLabel(`Inspect ${trader.displayName}`);
+                              void runAudit(trader.walletAddress, strictSniperFilter ? copyLatencySec : 1).finally(() =>
+                                setActiveFollowupLabel(null),
+                              );
+                            }}
+                          >
+                            Inspect
+                          </button>
+                        )}
+                      </div>
+                      <div className="agent-compare-metrics">
+                        <div><span>Real Profit</span><strong>{trader.realProfitUsd}</strong></div>
+                        <div><span>Reported</span><strong>{trader.reportedProfitUsd}</strong></div>
+                        <div><span>Real Share</span><strong>{trader.realProfitShare}</strong></div>
+                        <div><span>Median Hold</span><strong>{trader.medianHoldTime}</strong></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
 
               {payload.jupiterQuote && audit.copy_trade_gate === "ALLOW" && (
@@ -969,7 +1032,11 @@ export function VouchaDashboard() {
                         disabled={loading}
                         onClick={() => {
                           setFollowupInput("");
-                          void runAudit(q, strictSniperFilter ? copyLatencySec : 1);
+                          setActiveFollowupLabel(q);
+                          agentPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          void runAudit(q, strictSniperFilter ? copyLatencySec : 1).finally(() =>
+                            setActiveFollowupLabel(null),
+                          );
                         }}
                       >
                         {q}
@@ -984,7 +1051,11 @@ export function VouchaDashboard() {
                     if (!followupInput.trim() || loading) return;
                     const q = followupInput.trim();
                     setFollowupInput("");
-                    void runAudit(q, strictSniperFilter ? copyLatencySec : 1);
+                    setActiveFollowupLabel(q);
+                    agentPanelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                    void runAudit(q, strictSniperFilter ? copyLatencySec : 1).finally(() =>
+                      setActiveFollowupLabel(null),
+                    );
                   }}
                 >
                   <input
