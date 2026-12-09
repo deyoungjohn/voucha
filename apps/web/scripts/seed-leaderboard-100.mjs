@@ -4,6 +4,10 @@
  * and audits them staggered through the local Voucha server until the persistent
  * leaderboard reaches TARGET_COUNT (default: 100) classified wallets.
  */
+import { loadLocalEnv } from "./load-env.mjs";
+
+loadLocalEnv();
+
 const LOCAL_URL = (process.env.VOUCHA_LOCAL_URL ?? "http://127.0.0.1:41780").replace(/\/+$/, "");
 const CG_KEY = process.env.COINGECKO_API_KEY?.trim() ?? "";
 const CG_BASE = (
