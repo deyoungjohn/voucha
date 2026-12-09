@@ -11,6 +11,7 @@ import {
 } from "@voucha/solana";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { resolveWalletAudit } from "@/lib/showcase";
+import { getCanonicalSiteOrigin } from "@/lib/site-origin";
 import { getX402RpcUrl, x402ReplayStore } from "@/lib/x402-replay-store";
 
 export async function GET(
@@ -61,16 +62,7 @@ export async function GET(
       priceUsdc: Number(process.env.X402_PRICE_USDC ?? "0.01") || 0.01,
       network,
     },
-    resourceUrl: (() => {
-      const fh = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-      const fp = request.headers.get("x-forwarded-proto") ?? "https";
-      const base =
-        process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, "") ??
-        (fh && !fh.startsWith("localhost") && !fh.startsWith("127.0.0.1")
-          ? `${fp}://${fh}`
-          : request.nextUrl.origin);
-      return `${base}${request.nextUrl.pathname}${request.nextUrl.search}`;
-    })(),
+    resourceUrl: `${getCanonicalSiteOrigin()}${request.nextUrl.pathname}${request.nextUrl.search}`,
     replayStore: x402ReplayStore,
     onchainVerifier,
   });

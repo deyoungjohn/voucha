@@ -13,6 +13,7 @@ import {
 } from "@voucha/solana";
 import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { resolveWalletAudit } from "@/lib/showcase";
+import { getCanonicalSiteOrigin } from "@/lib/site-origin";
 import { getX402RpcUrl, x402ReplayStore } from "@/lib/x402-replay-store";
 
 export async function GET(
@@ -46,7 +47,7 @@ export async function GET(
       priceUsdc: Number.isFinite(priceUsdc) ? priceUsdc : 0.01,
       network: x402Network,
     },
-    resourceUrl: request.url,
+    resourceUrl: `${getCanonicalSiteOrigin()}${request.nextUrl.pathname}${request.nextUrl.search}`,
     replayStore: x402ReplayStore,
     onchainVerifier,
   });
