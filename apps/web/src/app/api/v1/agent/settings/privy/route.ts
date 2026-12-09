@@ -92,6 +92,7 @@ export async function POST(request: NextRequest) {
         guardrails: { ...current.guardrails, expiresAtIso: null },
       });
       await recordAgentExecution({
+        userId,
         actionType: "MANDATE_AUTO_REVOKE",
         walletAddress: walletAddr ?? current.agentPublicKey ?? "privy-wallet",
         displayName: "Privy TEE Delegation Revoked",
@@ -128,6 +129,7 @@ export async function POST(request: NextRequest) {
 
       if (action === "delegate" || current.agentPublicKey !== walletAddr) {
         await recordAgentExecution({
+          userId,
           actionType: "AUTONOMOUS_ANCHOR",
           walletAddress: walletAddr,
           displayName: isDelegated ? "Privy TEE Signer Approved" : "Privy Embedded Wallet Linked",

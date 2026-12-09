@@ -3,7 +3,7 @@ import type { VouchaAuditResult } from "@voucha/core";
 import { resolveSolanaIdentityWithRegistry } from "@/lib/kol-registry";
 import {
   executeAutonomousMemoAnchor,
-  listAgentMandates,
+  listAllActiveAgentMandatesInternal,
   loadScopedAgentKeypair,
   recordAgentExecution,
   revokeAgentMandate,
@@ -38,11 +38,10 @@ export async function POST(request: NextRequest) {
   }
 
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const [watched, allMandates] = await Promise.all([
+  const [watched, activeMandates] = await Promise.all([
     listAllWatchedWallets(),
-    listAgentMandates(),
+    listAllActiveAgentMandatesInternal(),
   ]);
-  const activeMandates = allMandates.filter((m) => m.status === "ACTIVE");
 
   const uniqueWallets = Array.from(
     new Set([
@@ -103,14 +102,17 @@ export async function POST(request: NextRequest) {
       if (hasAgentKeypair) {
         try {
           const rec = await executeAutonomousMemoAnchor({
+            userId: mandate.userId,
             audit: fresh.audit,
             displayName: fresh.displayName,
             actionType: "MANDATE_AUTO_REVOKE",
             reason,
+            allowOperatorKeypairForInternalCron: true,
           });
           revTxSig = rec.txSignature;
         } catch {
           await recordAgentExecution({
+            userId: mandate.userId,
             actionType: "MANDATE_AUTO_REVOKE",
             walletAddress: mandate.walletAddress,
             displayName: fresh.displayName,
@@ -123,6 +125,7 @@ export async function POST(request: NextRequest) {
         }
       } else {
         await recordAgentExecution({
+          userId: mandate.userId,
           actionType: "MANDATE_AUTO_REVOKE",
           walletAddress: mandate.walletAddress,
           displayName: fresh.displayName,
@@ -133,7 +136,7 @@ export async function POST(request: NextRequest) {
           reason,
         });
       }
-      await revokeAgentMandate(mandate.walletAddress, reason, revTxSig);
+      await revokeAgentMandate(mandate.userId, mandate.walletAddress, reason, revTxSig);
       revokedWalletSet.add(mandate.walletAddress);
       mandatesRevoked += 1;
     }

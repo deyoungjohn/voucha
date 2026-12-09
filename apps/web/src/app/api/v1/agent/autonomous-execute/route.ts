@@ -6,11 +6,11 @@ import {
 import {
   executeAutonomousBoundedSwap,
   executeAutonomousMemoAnchor,
-  getAgentWalletStatus,
   getSpentLast24hSol,
 } from "@/lib/agent-wallet";
 import {
   evaluateUserPolicyGate,
+  getUserAgentDashboardState,
   getUserAgentSettings,
   hasConnectedPersistentIdentity,
   loadUserVaultKeypair,
@@ -89,9 +89,9 @@ export async function POST(request: NextRequest) {
     });
     await recordLeaderboardAudit(audit, identity);
 
-    // Always enforce user's persisted Agent Settings policy gate
+    // Always enforce user's persisted Agent Settings policy gate with tenant-scoped 24h spend
     let policyRefusalReason: string | null = null;
-    const spent24h = await getSpentLast24hSol();
+    const spent24h = await getSpentLast24hSol(userId);
     const gate = evaluateUserPolicyGate({
       settings: userSettings,
       audit,
@@ -106,12 +106,14 @@ export async function POST(request: NextRequest) {
     const execution =
       action === "anchor"
         ? await executeAutonomousMemoAnchor({
+            userId,
             audit,
             displayName: identity.displayName,
             keypairOverride: userKp,
             executionMode,
           })
         : await executeAutonomousBoundedSwap({
+            userId,
             audit,
             displayName: identity.displayName,
             requestedSol,
@@ -123,12 +125,12 @@ export async function POST(request: NextRequest) {
             policyRefusalReason,
           });
 
-    const walletStatus = await getAgentWalletStatus();
+    const dashboardState = await getUserAgentDashboardState(userId);
     return NextResponse.json({
       ok: true,
       executionMode,
       execution,
-      walletStatus,
+      walletStatus: dashboardState.wallet,
     });
   } catch (err) {
     return NextResponse.json(

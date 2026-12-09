@@ -18,8 +18,15 @@ import { resolveWalletAudit } from "@/lib/showcase";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const mandates = await listAgentMandates();
+export async function GET(request: NextRequest) {
+  const userId = getVerifiedSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json(
+      { error: "Authentication required. Sign in to view your mandates." },
+      { status: 401 },
+    );
+  }
+  const mandates = await listAgentMandates(userId);
   return NextResponse.json({ mandates });
 }
 
@@ -62,9 +69,16 @@ export async function POST(request: NextRequest) {
 
   if (body.action === "revoke") {
     const revoked = await revokeAgentMandate(
+      userId,
       wallet,
       body.reason?.trim() || "Revoked by user from Voucha Agent console.",
     );
+    if (!revoked) {
+      return NextResponse.json(
+        { error: "No matching mandate found for your account." },
+        { status: 404 },
+      );
+    }
     return NextResponse.json({ ok: true, mandate: revoked });
   }
 
@@ -91,6 +105,7 @@ export async function POST(request: NextRequest) {
       Math.max(maxPerTradeSol, Number(body.dailyCapSol ?? 0.05) || 0.05),
     );
     const mandate = await upsertAgentMandate({
+      userId,
       walletAddress: wallet,
       displayName: identity.displayName,
       maxPerTradeSol: Number(maxPerTradeSol.toFixed(2)),
