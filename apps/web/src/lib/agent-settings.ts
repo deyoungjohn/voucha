@@ -17,7 +17,6 @@ import {
   getSpentLast24hSol,
   listAgentExecutions,
   listAgentMandates,
-  loadScopedAgentKeypair,
   recordAgentExecution,
 } from "./agent-wallet";
 
@@ -183,11 +182,10 @@ function explorerTxUrl(signature: string, network: "solana-mainnet" | "solana-de
 }
 
 function deriveVaultEncryptionKey(): Buffer {
-  const secret =
-    process.env.VOUCHA_VAULT_ENCRYPTION_KEY?.trim() ||
-    process.env.VOUCHA_INTERNAL_SECRET?.trim() ||
-    process.env.COINGECKO_API_KEY?.trim() ||
-    "voucha-local-dev-vault-key-v1";
+  const secret = process.env.VOUCHA_VAULT_ENCRYPTION_KEY?.trim();
+  if (!secret || secret.length < 32) {
+    throw new Error("VOUCHA_VAULT_ENCRYPTION_KEY must be configured (>= 32 characters).");
+  }
   return crypto.createHash("sha256").update(secret).digest();
 }
 
@@ -767,13 +765,28 @@ export function evaluateUserPolicyGate(params: {
 
 export async function getEffectiveSignerForUser(userId: string): Promise<{
   keypair: Keypair | null;
-  source: "user_vault" | "operator_fallback" | "none";
+  source: "user_vault" | "none";
 }> {
   const userKp = await loadUserVaultKeypair(userId);
   if (userKp) return { keypair: userKp, source: "user_vault" };
-  const opKp = loadScopedAgentKeypair();
-  if (opKp) return { keypair: opKp, source: "operator_fallback" };
   return { keypair: null, source: "none" };
+}
+
+export async function linkTelegramIdentityForUser(
+  userId: string,
+  telegramHandle?: string | null,
+): Promise<AgentUserSettings> {
+  const current = await getUserAgentSettings(userId);
+  return saveUserAgentSettings({
+    ...current,
+    notifications: {
+      ...current.notifications,
+      telegramLinked: true,
+      telegramHandle: telegramHandle
+        ? `@${telegramHandle.replace(/^@+/, "")}`
+        : current.notifications.telegramHandle,
+    },
+  });
 }
 
 export function getPrivyIntegrationStatus(): {

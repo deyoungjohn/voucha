@@ -13,6 +13,8 @@ import { recordLeaderboardAudit } from "@/lib/leaderboard";
 import { addWatchedWallet, listWatchedWalletsForChat, removeWatchedWallet } from "@/lib/watchlist";
 import { SHOWCASE_PRESETS } from "@/lib/presets";
 import { resolveWalletAudit } from "@/lib/showcase";
+import { linkTelegramIdentityForUser } from "@/lib/agent-settings";
+import { consumeTelegramLinkToken } from "@/lib/session";
 import {
   downloadTelegramImageAsBase64,
   escapeHtml,
@@ -191,6 +193,28 @@ async function handleMessage(
   const chatId = msg.chat.id;
   const replyToId = msg.message_id;
   const rawText = (msg.text ?? msg.caption ?? "").trim();
+
+  const deepLinkAuthMatch = rawText.match(/^\/start(?:@\w+)?\s+link_([a-f0-9]{32})\b/i);
+  if (deepLinkAuthMatch?.[1]) {
+    const linkedUserId = await consumeTelegramLinkToken(deepLinkAuthMatch[1]);
+    if (!linkedUserId) {
+      await telegramApiCall(token, "sendMessage", {
+        chat_id: chatId,
+        text: "<b>Link token expired or already used.</b>\n\nOpen <b>voucha.incepture.dev/app/settings</b> and click <i>Connect via Telegram (@thevouchabot)</i> again for a fresh link.",
+        parse_mode: "HTML",
+        reply_to_message_id: replyToId,
+      });
+      return;
+    }
+    await linkTelegramIdentityForUser(linkedUserId, msg.from?.username ?? null);
+    await telegramApiCall(token, "sendMessage", {
+      chat_id: chatId,
+      text: "<b>Telegram Linked to Voucha Agent</b>\n\nYour persistent Agent Settings are now unlocked. Return to <b>voucha.incepture.dev/app/settings</b> and tap <i>Refresh</i> to configure your guardrails and vault.",
+      parse_mode: "HTML",
+      reply_to_message_id: replyToId,
+    });
+    return;
+  }
 
   const deepLinkWatchMatch = rawText.match(/^\/start(?:@\w+)?\s+watch_([1-9A-HJ-NP-Za-km-z]{32,44})\b/i);
   if (deepLinkWatchMatch?.[1]) {

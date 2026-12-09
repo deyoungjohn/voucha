@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AGENT_SESSION_COOKIE,
-  createNewSessionUserId,
   getUserAgentDashboardState,
   getUserAgentSettings,
   hasConnectedPersistentIdentity,
@@ -10,13 +8,21 @@ import {
   type AgentPresetId,
   type AgentWalletProviderKind,
 } from "@/lib/agent-settings";
+import { getVerifiedSessionUserId } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  const existing = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
-  const isNew = !(existing && existing.startsWith("usr_") && existing.length >= 16);
-  const userId = isNew ? createNewSessionUserId() : existing;
+  const userId = getVerifiedSessionUserId(request);
+  if (!userId) {
+    return NextResponse.json(
+      {
+        error:
+          "Valid signed session required. Sign in with Email / Passkey or connect @thevouchabot on Telegram first.",
+      },
+      { status: 401 },
+    );
+  }
 
   const currentSettings = await getUserAgentSettings(userId);
   if (!hasConnectedPersistentIdentity(currentSettings)) {
@@ -53,22 +59,12 @@ export async function POST(request: NextRequest) {
       sessionExpiryHours: body.sessionExpiryHours,
     });
     const state = await getUserAgentDashboardState(userId);
-    const res = NextResponse.json({
+    return NextResponse.json({
       ok: true,
       newlyCreated: result.newlyCreated,
       publicKey: result.publicKey,
       ...state,
     });
-    if (isNew) {
-      res.cookies.set(AGENT_SESSION_COOKIE, userId, {
-        httpOnly: true,
-        sameSite: "lax",
-        secure: process.env.NODE_ENV === "production",
-        path: "/",
-        maxAge: 60 * 60 * 24 * 90,
-      });
-    }
-    return res;
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : String(err) },

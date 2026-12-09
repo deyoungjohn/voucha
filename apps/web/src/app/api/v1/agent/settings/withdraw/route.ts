@@ -1,19 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  AGENT_SESSION_COOKIE,
   getUserAgentDashboardState,
   getUserAgentSettings,
   hasConnectedPersistentIdentity,
   withdrawFromUserVault,
 } from "@/lib/agent-settings";
+import { getVerifiedSessionUserId } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  const userId = request.cookies.get(AGENT_SESSION_COOKIE)?.value?.trim();
-  if (!userId || !userId.startsWith("usr_")) {
+  const userId = getVerifiedSessionUserId(request);
+  if (!userId) {
     return NextResponse.json(
-      { error: "Sign in with Email / Passkey or connect @thevouchabot on Telegram first." },
+      { error: "Valid signed session required. Sign in with Email / Passkey or Telegram first." },
       { status: 401 },
     );
   }
@@ -38,6 +38,20 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Provide a valid Solana destination wallet address." },
       { status: 400 },
+    );
+  }
+
+  // Restrict withdrawals strictly to the user's bound owner wallet
+  if (
+    !currentSettings.connectedOwnerWallet ||
+    destinationAddress !== currentSettings.connectedOwnerWallet
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Withdrawals are restricted to your verified connected owner wallet. Connect your owner wallet in Agent Settings first.",
+      },
+      { status: 403 },
     );
   }
 
