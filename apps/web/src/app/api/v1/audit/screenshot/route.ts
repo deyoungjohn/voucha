@@ -199,14 +199,105 @@ async function raceProviders(
   }
 }
 
+const ALLOWED_SCREENSHOT_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024; // 5 MB decoded limit
+const MAX_SCREENSHOT_BASE64_CHARS = 7_200_000;
+const SCREENSHOT_RATE_WINDOW_MS = 60_000;
+const SCREENSHOT_RATE_MAX_REQUESTS = 10;
+const screenshotRateBuckets = new Map<string, number[]>();
+
+function checkScreenshotRateLimit(request: NextRequest): { allowed: boolean; retryAfterSec: number } {
+  const ip =
+    request.headers.get("x-real-ip")?.trim() ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    request.cookies.get("voucha_agent_uid")?.value?.slice(0, 28) ||
+    "anonymous";
+  const now = Date.now();
+  const cutoff = now - SCREENSHOT_RATE_WINDOW_MS;
+  const recent = (screenshotRateBuckets.get(ip) ?? []).filter((ts) => ts >= cutoff);
+  if (recent.length >= SCREENSHOT_RATE_MAX_REQUESTS) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSec = Math.max(1, Math.ceil((oldest + SCREENSHOT_RATE_WINDOW_MS - now) / 1000));
+    screenshotRateBuckets.set(ip, recent);
+    return { allowed: false, retryAfterSec };
+  }
+  recent.push(now);
+  screenshotRateBuckets.set(ip, recent);
+  if (screenshotRateBuckets.size > 1000) {
+    for (const [key, times] of screenshotRateBuckets.entries()) {
+      if (times.every((t) => t < cutoff)) screenshotRateBuckets.delete(key);
+    }
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function validateAndSanitizeImageInput(
+  rawImageBase64: string,
+  declaredMime?: string,
+): { ok: true; cleanBase64: string; mimeType: string } | { ok: false; status: number; error: string } {
+  const trimmed = rawImageBase64.trim();
+  let effectiveMime = (declaredMime ?? "").trim().toLowerCase();
+
+  const dataUrlMatch = trimmed.match(/^data:([^;,]+);base64,([\s\S]*)$/i);
+  let cleanBase64 = trimmed;
+  if (dataUrlMatch) {
+    const prefixMime = dataUrlMatch[1].trim().toLowerCase();
+    if (!ALLOWED_SCREENSHOT_MIMES.has(prefixMime)) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Unsupported image MIME type "${prefixMime}". Allowed: image/png, image/jpeg, image/webp.`,
+      };
+    }
+    effectiveMime = effectiveMime || prefixMime;
+    cleanBase64 = dataUrlMatch[2].replace(/\s+/g, "");
+  } else if (trimmed.startsWith("data:")) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Malformed data URL. Expected base64-encoded image/png, image/jpeg, or image/webp.",
+    };
+  } else {
+    cleanBase64 = trimmed.replace(/\s+/g, "");
+  }
+
+  if (!effectiveMime) effectiveMime = "image/webp";
+  if (!ALLOWED_SCREENSHOT_MIMES.has(effectiveMime)) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Unsupported image MIME type "${effectiveMime}". Allowed: image/png, image/jpeg, image/webp.`,
+    };
+  }
+
+  if (cleanBase64.length > MAX_SCREENSHOT_BASE64_CHARS) {
+    return {
+      ok: false,
+      status: 413,
+      error: "Screenshot exceeds the 5 MB maximum upload size.",
+    };
+  }
+
+  const decodedBytes = Buffer.from(cleanBase64, "base64").byteLength;
+  if (decodedBytes === 0) {
+    return { ok: false, status: 400, error: "Empty image payload." };
+  }
+  if (decodedBytes > MAX_SCREENSHOT_BYTES) {
+    return {
+      ok: false,
+      status: 413,
+      error: "Screenshot exceeds the 5 MB maximum upload size.",
+    };
+  }
+
+  return { ok: true, cleanBase64, mimeType: effectiveMime };
+}
+
 async function extractClaimWithFallbackChain(
-  imageBase64: string,
+  cleanBase64: string,
   mimeType: string,
 ): Promise<{ claim: ExtractedScreenshotClaim | null; provider: string | null; attempts: string[] }> {
-  const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
-  const dataUrl = imageBase64.startsWith("data:")
-    ? imageBase64
-    : `data:${mimeType};base64,${cleanBase64}`;
+  const dataUrl = `data:${mimeType};base64,${cleanBase64}`;
   const attempts: string[] = [];
 
   const geminiKey = process.env.GEMINI_API_KEY?.trim();
@@ -256,6 +347,14 @@ async function extractClaimWithFallbackChain(
 }
 
 export async function POST(request: NextRequest) {
+  const rate = checkScreenshotRateLimit(request);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: "Too many screenshot audit requests. Please wait a minute and retry." },
+      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } },
+    );
+  }
+
   let body: ScreenshotAuditRequest;
   try {
     body = (await request.json()) as ScreenshotAuditRequest;
@@ -269,9 +368,13 @@ export async function POST(request: NextRequest) {
   let extractionAttempts: string[] = [];
 
   if (body.imageBase64 && !body.claimOverride) {
+    const validated = validateAndSanitizeImageInput(body.imageBase64, body.mimeType);
+    if (!validated.ok) {
+      return NextResponse.json({ error: validated.error }, { status: validated.status });
+    }
     const res = await extractClaimWithFallbackChain(
-      body.imageBase64,
-      body.mimeType ?? "image/webp",
+      validated.cleanBase64,
+      validated.mimeType,
     );
     extractionAttempts = res.attempts;
     if (res.claim) {

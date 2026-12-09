@@ -6,6 +6,7 @@ import {
   buildVouchaBlinkPostResponse,
 } from "@voucha/solana";
 import { resolveWalletAudit } from "@/lib/showcase";
+import { getCanonicalSiteOrigin } from "@/lib/site-origin";
 
 const FALLBACK_BLOCKHASH = "11111111111111111111111111111111";
 
@@ -30,13 +31,7 @@ export async function GET(
 
   try {
     const { audit } = await resolveWalletAudit(wallet);
-    const forwardedHost = request.headers.get("x-forwarded-host") ?? request.headers.get("host");
-    const forwardedProto = request.headers.get("x-forwarded-proto") ?? "https";
-    const origin =
-      process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, "") ??
-      (forwardedHost && !forwardedHost.startsWith("localhost") && !forwardedHost.startsWith("127.0.0.1")
-        ? `${forwardedProto}://${forwardedHost}`
-        : request.nextUrl.origin);
+    const origin = getCanonicalSiteOrigin();
     const payload = buildVouchaBlinkGetResponse({
       audit,
       baseUrl: origin,
