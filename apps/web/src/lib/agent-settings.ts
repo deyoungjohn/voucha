@@ -423,6 +423,7 @@ export async function provisionUserSessionVault(params: {
   });
 
   await recordAgentExecution({
+    userId: params.userId,
     actionType: "AUTONOMOUS_ANCHOR",
     walletAddress: publicKey,
     displayName: "Agent Session Provisioned",
@@ -586,6 +587,7 @@ export async function setUserDelegationStatus(
 
   if (action === "revoke" || action === "pause") {
     await recordAgentExecution({
+    userId,
       actionType: "MANDATE_AUTO_REVOKE",
       walletAddress: current.agentPublicKey ?? "session-vault",
       displayName: action === "revoke" ? "Emergency Signer Revoked" : "Autonomous Agent Paused",
@@ -661,6 +663,7 @@ export async function withdrawFromUserVault(params: {
   const explorerUrl = explorerTxUrl(signature, network);
 
   await recordAgentExecution({
+    userId: params.userId,
     actionType: "AUTONOMOUS_ANCHOR",
     walletAddress: destPubkey.toBase58(),
     displayName: "Vault Withdrawal",
@@ -809,9 +812,9 @@ export function getPrivyIntegrationStatus(): {
 export async function getUserAgentDashboardState(userId: string) {
   const [settings, spentLast24hSol, mandates, executions, solUsdPrice] = await Promise.all([
     getUserAgentSettings(userId),
-    getSpentLast24hSol(),
-    listAgentMandates(),
-    listAgentExecutions(30),
+    getSpentLast24hSol(userId),
+    listAgentMandates(userId),
+    listAgentExecutions(userId, 30),
     getLiveSolUsdPrice(),
   ]);
 
