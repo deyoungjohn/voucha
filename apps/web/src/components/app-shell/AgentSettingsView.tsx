@@ -166,8 +166,13 @@ export function AgentSettingsView() {
   const loadState = useCallback(async () => {
     try {
       const res = await fetch("/api/v1/agent/settings", { cache: "no-store" });
-      if (!res.ok) throw new Error("Could not load agent settings.");
-      const json = (await res.json()) as AgentSettingsPayload;
+      const raw = (await res.json().catch(() => null)) as
+        | (AgentSettingsPayload & { error?: string })
+        | null;
+      if (!res.ok || !raw) {
+        throw new Error(raw?.error || `Could not load agent settings (HTTP ${res.status}).`);
+      }
+      const json = raw as AgentSettingsPayload;
       setData(json);
       syncDraftsFromPayload(json);
       if (json.settings.connectedOwnerWallet && !withdrawDest) {
@@ -452,7 +457,7 @@ export function AgentSettingsView() {
   const logTotalPages = Math.max(1, Math.ceil(executions.length / 10));
   const pagedLogs = executions.slice((logPage - 1) * 10, logPage * 10);
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <div className="app-content-container">
         <AppPageHeader
@@ -461,6 +466,38 @@ export function AgentSettingsView() {
         />
         <div className="card" style={{ padding: "28px", color: "var(--muted)" }}>
           Loading Agent Settings...
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) {
+    return (
+      <div className="app-content-container">
+        <AppPageHeader
+          title="Agent Settings & Permissions"
+          description="Configure Voucha Agent wallet signing, bounded guardrails, and notifications."
+        />
+        <div className="card" style={{ padding: "24px", display: "flex", flexDirection: "column", gap: "14px" }}>
+          <div style={{ fontWeight: 600, color: "var(--danger, #f87171)" }}>
+            Unable to load Agent Settings
+          </div>
+          <div style={{ color: "var(--muted)", fontSize: "0.9rem" }}>
+            {banner?.text || "The settings API did not return a valid response."}
+          </div>
+          <div>
+            <GlassButton
+              variant="default"
+              size="sm"
+              onClick={() => {
+                setLoading(true);
+                setBanner(null);
+                void loadState();
+              }}
+            >
+              Retry
+            </GlassButton>
+          </div>
         </div>
       </div>
     );

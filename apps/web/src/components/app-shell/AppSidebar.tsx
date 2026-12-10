@@ -425,65 +425,80 @@ export function AppSidebar({ initialCollapsed }: { initialCollapsed: boolean }) 
   };
 
   return (
-    <aside
-      aria-label="Primary application sidebar"
-      className={`shell-sidebar ${collapsed ? "shell-sidebar-collapsed" : ""}`}
-    >
-      <SidebarBody collapsed={collapsed} onToggle={toggle} />
+    <aside className="shell-desktop-aside" aria-label="Primary application sidebar">
+      <div
+        className={`shell-floating-sidebar ${
+          collapsed ? "shell-floating-sidebar-collapsed" : ""
+        }`}
+      >
+        <SidebarBody collapsed={collapsed} onToggle={toggle} />
+      </div>
     </aside>
   );
 }
 
 export function MobileAppNav() {
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!drawerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setDrawerOpen(false);
+    if (!open) return;
+    const mq = window.matchMedia("(min-width: 860px)");
+    if (mq.matches) setOpen(false);
+    const onChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setOpen(false);
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      mq.removeEventListener("change", onChange);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
 
   return (
-    <>
-      <header className="shell-mobile-bar">
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          aria-label="Open navigation menu"
-          aria-expanded={drawerOpen}
-          className="shell-icon-btn"
-        >
-          <ShellIcon name="menu" size={18} />
-        </button>
-
-        <Link href="/app" className="shell-brand-link" aria-label="Voucha Agent">
+    <div className="shell-mobile-bar-wrap">
+      <div className="shell-mobile-bar">
+        <Link href="/" className="shell-brand-link" aria-label="Voucha Home">
           <span className="logo-tile">
             <img src="/voucha.svg" alt="" />
           </span>
           <span className="shell-brand-name">Voucha</span>
         </Link>
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Open menu"
+          aria-expanded={open}
+          className="shell-icon-btn"
+        >
+          <ShellIcon name="menu" size={18} />
+        </button>
+      </div>
 
-        <Link href="/app/settings" className="shell-icon-btn" aria-label="Agent Settings">
-          <ShellIcon name="settings" size={17} />
-        </Link>
-      </header>
-
-      {drawerOpen && (
-        <div className="shell-drawer-backdrop" onClick={() => setDrawerOpen(false)}>
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation menu"
-            className="shell-drawer-panel"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <SidebarBody collapsed={false} onNavigate={() => setDrawerOpen(false)} />
+      {open && (
+        <div
+          className="shell-drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
+          <div className="shell-drawer-scrim" onClick={() => setOpen(false)} />
+          <div className="shell-drawer-panel">
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close menu"
+              className="shell-icon-btn shell-drawer-close"
+            >
+              <ShellIcon name="close" size={16} />
+            </button>
+            <SidebarBody collapsed={false} onNavigate={() => setOpen(false)} />
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
