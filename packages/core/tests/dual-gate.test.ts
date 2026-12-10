@@ -520,4 +520,231 @@ describe("Dual-Gate Reconciliation Engine", () => {
     expect(casualHolder.verdict).toBe("INSUFFICIENT_ACTIVITY");
     expect(casualHolder.copy_trade_gate).toBe("BLOCK");
   });
+
+  it("excludes stablecoins, SOL, and LSTs from token PnL and TRANSFER_SEEDED_SUPPLY", () => {
+    const data = makeBaseData({
+      tokenPnl: [
+        makeTokenPnl({
+          tokenAddress: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+          name: "Tether USD",
+          symbol: "USDT",
+          realizedPnlUsd: 4_000_000,
+          totalBuyTokenAmount: 0,
+          totalSellTokenAmount: 4_000_000,
+        }),
+        makeTokenPnl({
+          tokenAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          name: "USD Coin",
+          symbol: "USDC",
+          realizedPnlUsd: 500_000,
+          totalBuyTokenAmount: 0,
+          totalSellTokenAmount: 500_000,
+        }),
+        makeTokenPnl({
+          tokenAddress: "MintAlpha111",
+          symbol: "ALPHA",
+          realizedPnlUsd: 10000,
+          totalBuyTokenAmount: 100000,
+          totalSellTokenAmount: 100000,
+        }),
+      ],
+      transfers: {
+        items: [
+          makeInboundTransfer({
+            id: "xf_usdt",
+            tokenAddress: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+            symbol: "USDT",
+            amount: 4_000_000,
+            fromAddress: "CexHotWallet111",
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+      trades: {
+        items: [
+          makeTrade({ id: "b1", kind: "buy", blockNumber: 300000, blockTimestampMs: 1_764_700_000_000 }),
+          makeTrade({
+            id: "s1",
+            kind: "sell",
+            fromTokenAddress: "MintAlpha111",
+            toTokenAddress: SOL_MINT,
+            fromTokenAmount: 100000,
+            toTokenAmount: 100,
+            volumeUsd: 20000,
+            blockNumber: 300120,
+            blockTimestampMs: 1_764_700_060_000,
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+    });
+
+    const result = evaluateDualGate(data);
+    expect(result.verdict).toBe("VERIFIED_COPYABLE");
+    expect(result.token_breakdowns).toHaveLength(1);
+    expect(result.token_breakdowns[0].symbol).toBe("ALPHA");
+    expect(result.headline_realized_pnl_usd).toBe(10000);
+    expect(result.flags.some((f) => f.code === "TRANSFER_SEEDED_SUPPLY")).toBe(false);
+  });
+
+  it("does not flag pre-window carried inventory (sold > bought with zero inbound transfers)", () => {
+    const data = makeBaseData({
+      tokenPnl: [
+        makeTokenPnl({
+          tokenAddress: "MintCarried111",
+          symbol: "CARRY",
+          realizedPnlUsd: 15000,
+          totalBuyTokenAmount: 20000,
+          totalSellTokenAmount: 100000, // 80k bought before the 30-day window
+        }),
+      ],
+      transfers: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
+      trades: {
+        items: [
+          makeTrade({
+            id: "b1",
+            kind: "buy",
+            toTokenAddress: "MintCarried111",
+            blockNumber: 300000,
+            blockTimestampMs: 1_764_700_000_000,
+          }),
+          makeTrade({
+            id: "s1",
+            kind: "sell",
+            fromTokenAddress: "MintCarried111",
+            toTokenAddress: SOL_MINT,
+            fromTokenAmount: 100000,
+            toTokenAmount: 100,
+            volumeUsd: 20000,
+            blockNumber: 300150,
+            blockTimestampMs: 1_764_700_090_000,
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+    });
+
+    const result = evaluateDualGate(data);
+    expect(result.verdict).toBe("VERIFIED_COPYABLE");
+    expect(result.organic_profit_ratio).toBe(1);
+    expect(result.flags.some((f) => f.code === "TRANSFER_SEEDED_SUPPLY")).toBe(false);
+  });
+
+  it("excludes inbound transfers from same-funder / self-owned sibling wallets", () => {
+    const siblingWallet = "SiblingWallet777777777777777777777777777777";
+    const data = makeBaseData({
+      tokenPnl: [
+        makeTokenPnl({
+          tokenAddress: "MintAlpha111",
+          realizedPnlUsd: 25000,
+          totalBuyTokenAmount: 0,
+          totalSellTokenAmount: 100000,
+        }),
+      ],
+      transfers: {
+        items: [
+          // Bidirectional USDC movement proves siblingWallet is trader's own wallet
+          makeInboundTransfer({
+            id: "xf_usdc_in",
+            direction: "in",
+            tokenAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            symbol: "USDC",
+            amount: 5000,
+            fromAddress: siblingWallet,
+          }),
+          makeInboundTransfer({
+            id: "xf_usdc_out",
+            direction: "out",
+            tokenAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            symbol: "USDC",
+            amount: 5000,
+            fromAddress: "WalletTarget1111111111111111111111111111111",
+            toAddress: siblingWallet,
+          }),
+          makeInboundTransfer({
+            id: "xf_token_from_sibling",
+            direction: "in",
+            tokenAddress: "MintAlpha111",
+            amount: 100000,
+            fromAddress: siblingWallet,
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+      trades: {
+        items: [
+          makeTrade({ id: "b1", kind: "buy", blockNumber: 300000, blockTimestampMs: 1_764_700_000_000 }),
+          makeTrade({
+            id: "s1",
+            kind: "sell",
+            fromTokenAddress: "MintAlpha111",
+            toTokenAddress: SOL_MINT,
+            fromTokenAmount: 100000,
+            toTokenAmount: 100,
+            volumeUsd: 25000,
+            blockNumber: 300200,
+            blockTimestampMs: 1_764_700_120_000,
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+    });
+
+    const result = evaluateDualGate(data);
+    expect(result.verdict).toBe("VERIFIED_COPYABLE");
+    expect(result.organic_profit_ratio).toBe(1);
+    expect(result.flags.some((f) => f.code === "TRANSFER_SEEDED_SUPPLY")).toBe(false);
+  });
+
+  it("suppresses non-dev TRANSFER_SEEDED_SUPPLY when transfer/trade history is truncated", () => {
+    const data = makeBaseData({
+      tokenPnl: [
+        makeTokenPnl({
+          tokenAddress: "MintAlpha111",
+          realizedPnlUsd: 20000,
+          totalBuyTokenAmount: 0,
+          totalSellTokenAmount: 100000,
+        }),
+      ],
+      transfers: {
+        items: [makeInboundTransfer({ amount: 100000, fromAddress: "SomeOtherWallet111" })],
+        pagesFetched: 5,
+        truncated: true,
+        nextCursor: "cursor_next",
+      },
+      trades: {
+        items: [
+          makeTrade({ id: "b1", kind: "buy", blockNumber: 300000, blockTimestampMs: 1_764_700_000_000 }),
+          makeTrade({
+            id: "s1",
+            kind: "sell",
+            fromTokenAddress: "MintAlpha111",
+            toTokenAddress: SOL_MINT,
+            fromTokenAmount: 100000,
+            toTokenAmount: 100,
+            volumeUsd: 20000,
+            blockNumber: 300150,
+            blockTimestampMs: 1_764_700_090_000,
+          }),
+        ],
+        pagesFetched: 1,
+        truncated: false,
+        nextCursor: null,
+      },
+    });
+
+    const result = evaluateDualGate(data);
+    expect(result.flags.some((f) => f.code === "TRUNCATED_HISTORY")).toBe(true);
+    expect(result.flags.some((f) => f.code === "TRANSFER_SEEDED_SUPPLY")).toBe(false);
+  });
 });

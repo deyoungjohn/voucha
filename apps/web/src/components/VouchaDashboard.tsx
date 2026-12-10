@@ -272,8 +272,8 @@ function humanVerdict(audit: VouchaAuditResult): {
   return {
     banner: "verdict-block",
     badge: "badge-block",
-    label: "Fake PnL — Do Not Copy",
-    headline: `Only ${(audit.organic_profit_ratio * 100).toFixed(1)}% of reported profits came from real DEX buys. The rest looks staged or seeded.`,
+    label: "Low Organic Share — Copy Blocked",
+    headline: `Only ${(audit.organic_profit_ratio * 100).toFixed(1)}% of reported profits could be verified from organic DEX buys within the audit window.`,
     pnlColor: "#f87171",
   };
 }
@@ -1678,7 +1678,7 @@ export function VouchaDashboard() {
             description={
               anchor.status === "confirmed" && anchor.signature
                 ? anchor.message ?? "Memo attestation signed and confirmed onchain."
-                : "Cryptographic hashes and Solana Verdict PDA for this audit."
+                : "SHA-256 Evidence Merkle Root and Solana Memo v1 attestation for this audit."
             }
             overlay={
               proofMoreOpen && anchor.status !== "confirmed" ? (
@@ -1870,10 +1870,10 @@ export function VouchaDashboard() {
 
                 <div>
                   <div style={{ fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "6px", display: "flex", alignItems: "center", gap: "6px" }}>
-                    <span>Solana Verdict PDA</span>
+                    <span>Verdict PDA (Anchor Spec · Offchain Derived)</span>
                     <GlassTooltip
                       label="About Solana Verdict PDA"
-                      content="A deterministic Solana Program Derived Address keyed to this wallet so smart contracts and bots can verify its Voucha status onchain."
+                      content="Deterministic Anchor PDA layout (optional spec — not yet deployed on mainnet; live onchain proofs use Solana Memo v1 transactions)."
                     />
                   </div>
                   <div className="code-block mono-copy" style={{ marginBottom: 0 }}>

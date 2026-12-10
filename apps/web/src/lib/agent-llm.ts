@@ -121,7 +121,7 @@ export function humanVerdictLabel(verdict: VouchaAuditResult["verdict"]): string
     case "INSUFFICIENT_ACTIVITY":
       return "Neutral — Not Enough Activity";
     default:
-      return "Fake PnL — Do Not Copy";
+      return "Low Organic Share — Copy Blocked";
   }
 }
 

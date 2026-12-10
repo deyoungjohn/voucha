@@ -155,7 +155,7 @@ export function verdictBadge(verdict: VouchaAuditResult["verdict"]): {
   if (verdict === "INSUFFICIENT_ACTIVITY") {
     return { emoji: "⚪", label: "Neutral — Not Enough Activity", shortLabel: "Neutral" };
   }
-  return { emoji: "🔴", label: "Fake PnL — Do Not Copy", shortLabel: "Fake PnL" };
+  return { emoji: "🔴", label: "Low Organic Share — Copy Blocked", shortLabel: "Low Organic" };
 }
 
 export function formatWalletVerdictHtml(params: {

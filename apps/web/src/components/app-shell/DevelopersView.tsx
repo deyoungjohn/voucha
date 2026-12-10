@@ -26,7 +26,7 @@ const SNIPPETS: Record<DevTab, { title: string; subtitle: string; code: string }
   },
   rest: {
     title: "Pre-Trade Bot Gate API (x402 Ready)",
-    subtitle: "Returns allow: true/false, Real Profit Share (ORPR), and Verdict PDA in one call.",
+    subtitle: "Returns allow: true/false, Organic Profit Share (ORPR), and SHA-256 Evidence Merkle Root in one call.",
     code: `curl -s "https://voucha.incepture.dev/api/v1/gate/DEhkPX11111111111111111111111111111111116QKJ?latency=5" | jq`,
   },
   blinks: {

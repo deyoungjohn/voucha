@@ -60,8 +60,8 @@ export function LeaderboardView() {
 
   const rows = tab === "verified" ? (data?.verified ?? []) : (data?.debunked ?? []);
   const verifiedCount = data?.verified.length ?? 0;
-  const debunkedCount = data?.debunked.length ?? 0;
-  const totalFakeCaught = (data?.debunked ?? []).reduce(
+  const gatedCount = data?.debunked.length ?? 0;
+  const totalUnverifiedFiltered = (data?.debunked ?? []).reduce(
     (sum, r) => sum + Math.max(0, r.headlineRealizedPnlUsd - r.organicRealizedPnlUsd),
     0,
   );
@@ -74,7 +74,7 @@ export function LeaderboardView() {
     <>
       <section className="kpi-grid">
         <div className="kpi-card">
-          <div className="kpi-label">Wallets Checked</div>
+          <div className="kpi-label">Wallets Audited</div>
           <div className="kpi-value">{data?.totalAudited ?? 0}</div>
           <div className="kpi-sub">Across 20 Solana launchpads</div>
         </div>
@@ -83,19 +83,19 @@ export function LeaderboardView() {
           <div className="kpi-value" style={{ color: "#4ade80" }}>
             {verifiedCount}
           </div>
-          <div className="kpi-sub">Avg {avgRealShare.toFixed(0)}% real profit</div>
+          <div className="kpi-sub">Avg {avgRealShare.toFixed(0)}% organic share</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Fake PnL Caught</div>
+          <div className="kpi-label">Gated / Low Organic</div>
           <div className="kpi-value" style={{ color: "#f87171" }}>
-            {debunkedCount}
+            {gatedCount}
           </div>
-          <div className="kpi-sub">Seeded, wash, or snipers</div>
+          <div className="kpi-sub">Unverified, fast, or low organic</div>
         </div>
         <div className="kpi-card">
-          <div className="kpi-label">Fake Profit Removed</div>
-          <div className="kpi-value">{fmtUsd(totalFakeCaught)}</div>
-          <div className="kpi-sub">Reported minus real profit</div>
+          <div className="kpi-label">Unverified PnL Filtered</div>
+          <div className="kpi-value">{fmtUsd(totalUnverifiedFiltered)}</div>
+          <div className="kpi-sub">Reported minus organic profit</div>
         </div>
       </section>
 
@@ -117,7 +117,7 @@ export function LeaderboardView() {
             onValueChange={(next) => { setTab(next); setPage(1); }}
             options={[
               { value: "verified", label: `Safe to Copy (${verifiedCount})`, dotColor: "var(--verified)" },
-              { value: "debunked", label: `Fake PnL Caught (${debunkedCount})`, dotColor: "var(--refuse)" },
+              { value: "debunked", label: `Gated / Low Organic (${gatedCount})`, dotColor: "var(--refuse)" },
             ]}
           />
 
@@ -139,13 +139,13 @@ export function LeaderboardView() {
               <tr>
                 <th>Trader</th>
                 <th className="num-col">Reported</th>
-                <th className="num-col">Real Profit</th>
+                <th className="num-col">Organic Profit</th>
                 <th className="num-col">
                   <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
-                    Real Share
+                    Organic Share
                     <GlassTooltip
-                      label="About Real Share"
-                      content="Percentage of reported profits that came from genuine DEX buys (ORPR)."
+                      label="About Organic Share"
+                      content="Percentage of reported profits backed by verifiable DEX buys within the audit window (ORPR)."
                     />
                   </span>
                 </th>
@@ -198,7 +198,7 @@ export function LeaderboardView() {
                       ) : row.verdict === "MIXED_PROVENANCE" ? (
                         <span className="badge badge-warn">Mixed</span>
                       ) : (
-                        <span className="badge badge-block">Fake PnL</span>
+                        <span className="badge badge-block">Low Organic Share</span>
                       )}
                     </td>
                     <td className="num-col">

@@ -17,7 +17,7 @@ const ECOSYSTEM_STRIP = [
 
 const SNAPSHOT_CARDS = [
   {
-    name: "kolwhale.sol",
+    name: "Oracle Dev",
     verdict: "STAGED_PNL_REFUSE",
     tone: "badge-block",
     headline: "$1,120,450",
@@ -65,7 +65,7 @@ const CAPABILITY_CHIPS = [
   "3-Block Wash Filter",
   "Screenshot Vision",
   ".sol SNS Identity",
-  "Solana PDA Verdicts",
+  "Solana Memo v1 Proofs",
   "Solana Memo Receipts",
   "Actions & Blinks",
   "MCP Server",
@@ -117,8 +117,8 @@ export default function LandingPage() {
               <span className="nomu-accent-text">before you copy.</span>
             </h1>
             <p className="hero-lead">
-              Go from wallet address or viral PnL screenshot to deterministic organic profit,
-              copy-window latency, and composable Solana onchain verdicts.
+              Grounded copy-trading agent: CoinGecko onchain PnL → deterministic provenance gate
+              → bounded Solana execution with Memo v1 proofs.
             </p>
             <div className="hero-cta-row">
               <Link href="/app" className="btn btn-primary btn-lg">
@@ -155,48 +155,53 @@ export default function LandingPage() {
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontWeight: 500, fontSize: "13.5px" }}>kolwhale.sol</span>
+                <span style={{ fontWeight: 500, fontSize: "13.5px" }}>Naruza</span>
                 <span className="mono" style={{ fontSize: "11.5px", color: "var(--ink-muted)" }}>
-                  DEhkPX...6QKJ
+                  6kbwsK...8322
                 </span>
               </div>
-              <span className="badge badge-block">STAGED_PNL_REFUSE</span>
+              <span className="badge badge-allow">VERIFIED_COPYABLE</span>
             </div>
             <div style={{ padding: "20px" }}>
               <div
                 style={{
                   display: "grid",
-                  gridTemplateColumns: "1fr 1fr",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
                   gap: "12px",
                   marginBottom: "16px",
                 }}
               >
-                <div className="kpi-card" style={{ padding: "12px 14px" }}>
-                  <div className="kpi-label">Headline Realized PnL</div>
+                <div className="kpi-card" style={{ padding: "12px 14px", minWidth: 0 }}>
+                  <div className="kpi-label">Organic Profit Share</div>
                   <div
                     className="mono tabular"
                     style={{
-                      fontSize: "20px",
+                      fontSize: "clamp(15px, 4.2vw, 20px)",
                       fontWeight: 500,
-                      textDecoration: "line-through",
-                      color: "var(--ink-secondary)",
+                      color: "#4ade80",
+                      overflowWrap: "anywhere",
                     }}
                   >
-                    $1,120,450.00
+                    86.8% ORPR
                   </div>
                 </div>
                 <div
                   className="kpi-card"
-                  style={{ padding: "12px 14px", borderColor: "var(--refuse-border)" }}
+                  style={{ padding: "12px 14px", minWidth: 0, borderColor: "var(--verified-border)" }}
                 >
-                  <div className="kpi-label" style={{ color: "#f87171" }}>
-                    Verified Organic PnL
+                  <div className="kpi-label" style={{ color: "#4ade80" }}>
+                    Median Copy Window
                   </div>
                   <div
                     className="mono tabular"
-                    style={{ fontSize: "20px", fontWeight: 500, color: "#f87171" }}
+                    style={{
+                      fontSize: "clamp(15px, 4.2vw, 20px)",
+                      fontWeight: 500,
+                      color: "#4ade80",
+                      overflowWrap: "anywhere",
+                    }}
                   >
-                    $4,320.15
+                    2,832s (ALLOW)
                   </div>
                 </div>
               </div>
@@ -441,7 +446,7 @@ CW_median      = median(first_sell_ts - first_buy_ts)`}
               <h2 className="section-h2">Get a live open leaderboard out of the box.</h2>
               <p className="panel-p">
                 Track copyable smart money in Voucha Verified and hold influencers accountable in
-                Staged PnL Debunked—complete with launchpad filters and permanent onchain hashes.
+                Gated / Low Organic—complete with launchpad filters and permanent onchain hashes.
               </p>
               <div style={{ marginTop: "16px", display: "flex", gap: "8px", alignItems: "center" }}>
                 <span style={{ fontSize: "13.5px", color: "var(--ink-body)" }}>
@@ -488,7 +493,7 @@ CW_median      = median(first_sell_ts - first_buy_ts)`}
                       <td><span className="badge badge-allow">COPYABLE</span></td>
                     </tr>
                     <tr>
-                      <td style={{ fontWeight: 500 }}>kolwhale.sol</td>
+                      <td style={{ fontWeight: 500 }}>Oracle Dev</td>
                       <td className="num-col" style={{ color: "#f87171" }}>$4,320</td>
                       <td className="num-col">0.4%</td>
                       <td><span className="badge badge-block">DEV_HANDOFF</span></td>
