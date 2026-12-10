@@ -37,6 +37,30 @@ function getStorePath(): string {
   return path.resolve(process.cwd(), "data", "leaderboard.json");
 }
 
+function normalizeDisplayNameKey(entry: LeaderboardEntry): string | null {
+  const name = entry.displayName?.trim();
+  if (!name) return null;
+  // Ignore shortened raw wallet addresses (e.g., "6kbwsK...8322")
+  if (/^[1-9A-HJ-NP-Za-km-z]{4,8}\.\.\.[1-9A-HJ-NP-Za-km-z]{3,6}$/.test(name)) {
+    return null;
+  }
+  return name.toLowerCase().replace(/^@/, "");
+}
+
+function deduplicateByTraderName(entries: LeaderboardEntry[]): LeaderboardEntry[] {
+  const seenNames = new Set<string>();
+  const out: LeaderboardEntry[] = [];
+  for (const entry of entries) {
+    const key = normalizeDisplayNameKey(entry);
+    if (key) {
+      if (seenNames.has(key)) continue;
+      seenNames.add(key);
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
 function toEntry(
   audit: VouchaAuditResult,
   identity: SolanaIdentity,
@@ -171,17 +195,21 @@ export async function getTwoSidedLeaderboard(options: {
     return entry.launchpads.some((d) => d.toLowerCase() === lp);
   });
 
-  const verified = all
-    .filter((e) => e.verdict === "VERIFIED_COPYABLE")
-    .sort((a, b) => b.organicRealizedPnlUsd - a.organicRealizedPnlUsd);
+  const verified = deduplicateByTraderName(
+    all
+      .filter((e) => e.verdict === "VERIFIED_COPYABLE")
+      .sort((a, b) => b.organicRealizedPnlUsd - a.organicRealizedPnlUsd),
+  );
 
-  const debunked = all
-    .filter((e) => e.verdict !== "VERIFIED_COPYABLE" && e.verdict !== "INSUFFICIENT_ACTIVITY")
-    .sort((a, b) => b.headlineRealizedPnlUsd - a.headlineRealizedPnlUsd);
+  const debunked = deduplicateByTraderName(
+    all
+      .filter((e) => e.verdict !== "VERIFIED_COPYABLE" && e.verdict !== "INSUFFICIENT_ACTIVITY")
+      .sort((a, b) => b.headlineRealizedPnlUsd - a.headlineRealizedPnlUsd),
+  );
 
   return {
     verified,
     debunked,
-    totalAudited: leaderboardMap.size,
+    totalAudited: verified.length + debunked.length,
   };
 }

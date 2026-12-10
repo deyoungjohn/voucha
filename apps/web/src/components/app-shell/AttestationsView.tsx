@@ -220,7 +220,7 @@ export function AttestationsView() {
                 Onchain Receipt Hashes
                 <GlassTooltip
                   label="About Onchain Receipt Hashes"
-                  content="Deterministic 117-byte Solana PDA and SHA-256 Merkle root proving this exact audit payload hasn't been tampered with."
+                  content="SHA-256 Evidence Merkle Root anchored via Solana Memo v1 transactions, plus an optional Anchor Verdict PDA derivation."
                 />
               </span>
               <span className="meta-kv">Solana Mainnet</span>
@@ -229,7 +229,7 @@ export function AttestationsView() {
             <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               <div>
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "var(--ink-secondary)", marginBottom: "5px" }}>
-                  <span>Verdict PDA Address</span>
+                  <span>Verdict PDA (Anchor Spec · Offchain Derived)</span>
                   {snapshot.verdictPda && (
                     <button
                       type="button"

@@ -16,9 +16,51 @@ import type { SenderAccountClassification, SolFundingSource } from "./solana-rpc
 
 const QUOTE_MINTS = new Set<string>([
   "So11111111111111111111111111111111111111112", // Wrapped SOL
+  "11111111111111111111111111111111", // Native SOL
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
   "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // USDT
+  "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB", // USD1
+  "USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA", // USDS
+  "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo", // PYUSD
+  "EjmyN6qEC1Tf1JxiG1ae7UTJhUxSwk1TCWNWqxWV4J6o", // DAI (Wormhole)
+  "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", // EURC
+  "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", // JitoSOL
+  "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", // mSOL
+  "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", // bSOL
+  "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v", // JupSOL
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", // INF
 ]);
+
+const QUOTE_SYMBOLS = new Set<string>([
+  "SOL",
+  "WSOL",
+  "USDC",
+  "USDT",
+  "USD1",
+  "USDS",
+  "PYUSD",
+  "DAI",
+  "EURC",
+  "USDG",
+  "USDE",
+  "JITOSOL",
+  "MSOL",
+  "BSOL",
+  "JUPSOL",
+]);
+
+/**
+ * Returns true if the token is a base/quote currency, stablecoin, or SOL LST
+ * that should be excluded from meme/altcoin PnL provenance and transfer-seeded detection.
+ */
+export function isQuoteOrStableAsset(tokenAddress: string, symbol?: string | null): boolean {
+  if (QUOTE_MINTS.has(tokenAddress)) return true;
+  if (symbol) {
+    const normalized = symbol.trim().toUpperCase().replace(/^\$/, "");
+    if (QUOTE_SYMBOLS.has(normalized)) return true;
+  }
+  return false;
+}
 
 export interface DualGateOptions {
   /** User's copy-trade mirror latency in seconds (default: 5s -> requiredMin = 15s). */
@@ -33,6 +75,8 @@ export interface DualGateOptions {
   senderClassifications?: Record<string, SenderAccountClassification>;
   /** Optional oldest native SOL funding source from Solana RPC fallback. */
   oldestSolFunding?: SolFundingSource | null;
+  /** Optional sibling/self wallet addresses known to belong to the same trader (excluded from transfer-seeded flags). */
+  knownSelfWallets?: string[];
   /** Optional fixed audit timestamp ISO string (defaults to current ISO time). */
   auditTimestampIso?: string;
 }
@@ -155,13 +199,37 @@ export function evaluateDualGate(
   const senderClassifications = options.senderClassifications ?? {};
   const auditTimestamp = options.auditTimestampIso ?? new Date().toISOString();
 
-  // Index inbound SPL transfers by token mint
+  // Identify likely self/sibling wallets (shared funder or bidirectional quote transfers)
+  const sentQuoteCounterparties = new Set<string>();
+  const receivedQuoteCounterparties = new Set<string>();
   const inboundByMint = new Map<string, NormalizedTransfer[]>();
+
   for (const tr of data.transfers.items) {
+    if (isQuoteOrStableAsset(tr.tokenAddress, tr.symbol)) {
+      if (tr.direction === "out" && tr.toAddress) {
+        sentQuoteCounterparties.add(tr.toAddress);
+      } else if (tr.direction === "in" && tr.fromAddress) {
+        receivedQuoteCounterparties.add(tr.fromAddress);
+      }
+      continue;
+    }
     if (tr.direction !== "in") continue;
     const list = inboundByMint.get(tr.tokenAddress) ?? [];
     list.push(tr);
     inboundByMint.set(tr.tokenAddress, list);
+  }
+
+  const selfOwnedWallets = new Set<string>([data.walletAddress]);
+  if (options.oldestSolFunding?.funderAddress) {
+    selfOwnedWallets.add(options.oldestSolFunding.funderAddress);
+  }
+  for (const addr of options.knownSelfWallets ?? []) {
+    if (addr) selfOwnedWallets.add(addr);
+  }
+  for (const addr of sentQuoteCounterparties) {
+    if (receivedQuoteCounterparties.has(addr)) {
+      selfOwnedWallets.add(addr);
+    }
   }
 
   // Index trades by target token mint
@@ -206,7 +274,12 @@ export function evaluateDualGate(
   const tokenBreakdowns: TokenProvenanceBreakdown[] = [];
   const copyWindows: Array<{ firstBuyMs: number; windowSec: number }> = [];
 
-  const profitableTokens: NormalizedTokenPnl[] = data.tokenPnl.filter((t) => t.realizedPnlUsd > 0);
+  // Exclude stablecoins, native/wrapped SOL, and SOL LSTs from token PnL provenance
+  const profitableTokens: NormalizedTokenPnl[] = data.tokenPnl.filter(
+    (t) => t.realizedPnlUsd > 0 && !isQuoteOrStableAsset(t.tokenAddress, t.symbol),
+  );
+
+  const historyTruncated = data.transfers.truncated || data.trades.truncated;
 
   let headlinePositivePnlSum = 0;
   let organicPositivePnlSum = 0;
@@ -221,12 +294,16 @@ export function evaluateDualGate(
       tokenTrades.find((t) => data.launchpadsDetected.includes(t.poolDex.toLowerCase()))?.poolDex ??
       null;
 
-    // 1. Unfunded-sale detection: Q_unfunded = max(0, Q_sold - Q_bought)
+    // 1. Unfunded-sale detection: Q_unfunded = max(0, Q_sold - Q_bought),
+    //    grounded strictly in observed non-PDA, non-self inbound token transfers
+    //    (so pre-window carried inventory and same-owner wallet moves are not falsely flagged).
     const qUnfunded = Math.max(0, stat.totalSellTokenAmount - stat.totalBuyTokenAmount);
     const inboundTransfers = inboundByMint.get(mint) ?? [];
 
     let curvePdaExcludedAmount = 0;
+    let selfTransferExcludedAmount = 0;
     const peerSenderAmounts = new Map<string, number>();
+    let peerInboundAmount = 0;
     let devInboundAmount = 0;
 
     for (const tr of inboundTransfers) {
@@ -235,13 +312,30 @@ export function evaluateDualGate(
         curvePdaExcludedAmount += tr.amount;
         continue;
       }
+      const isDevSender = Boolean(devAddress && tr.fromAddress === devAddress);
+      if (!isDevSender && selfOwnedWallets.has(tr.fromAddress)) {
+        selfTransferExcludedAmount += tr.amount;
+        continue;
+      }
       peerSenderAmounts.set(tr.fromAddress, (peerSenderAmounts.get(tr.fromAddress) ?? 0) + tr.amount);
-      if (devAddress && tr.fromAddress === devAddress) {
+      peerInboundAmount += tr.amount;
+      if (isDevSender) {
         devInboundAmount += tr.amount;
       }
     }
 
-    const qSeeded = Math.max(0, qUnfunded - curvePdaExcludedAmount);
+    const qUnfundedAfterExclusions = Math.max(
+      0,
+      qUnfunded - curvePdaExcludedAmount - selfTransferExcludedAmount,
+    );
+
+    // Only attribute unfunded sells to transfer-seeded supply when backed by
+    // observed non-self inbound transfers (and complete history, unless direct dev handoff).
+    const canAttributeSeeded =
+      peerInboundAmount > 0 && (!historyTruncated || devInboundAmount > 0);
+    const qSeeded = canAttributeSeeded
+      ? Math.min(qUnfundedAfterExclusions, peerInboundAmount)
+      : 0;
     const unfundedFraction =
       stat.totalSellTokenAmount > 0 ? Math.min(1, qSeeded / stat.totalSellTokenAmount) : 0;
     const transferSeededPnlUsd = stat.realizedPnlUsd * unfundedFraction;
@@ -267,7 +361,11 @@ export function evaluateDualGate(
       });
     }
 
-    if (qSeeded > 0 && unfundedFraction >= 0.01) {
+    const meetsSeededThreshold = devHandoffDetected
+      ? unfundedFraction >= 0.01
+      : unfundedFraction >= 0.05 && transferSeededPnlUsd >= 25;
+
+    if (qSeeded > 0 && meetsSeededThreshold) {
       flags.push({
         code: "TRANSFER_SEEDED_SUPPLY",
         token_mint: mint,
@@ -460,5 +558,38 @@ export function evaluateDualGate(
     citations: data.citations,
     evidence_merkle_root: evidenceMerkleRoot,
     solana_attestation_sig: null,
+  };
+}
+
+export interface CopyTargetToken {
+  mint: string;
+  symbol: string;
+  organicPnlUsd: number;
+}
+
+/**
+ * Selects the highest-organic-PnL non-stablecoin token that a verified trader
+ * actually bought on DEX (excluding dev-handoff tokens and quote/stable assets)
+ * so the copy-trade agent mirrors the trader's real token instead of SOL->USDC.
+ */
+export function selectCopyTargetToken(audit: VouchaAuditResult): CopyTargetToken | null {
+  const candidates = audit.token_breakdowns
+    .filter(
+      (t) =>
+        t.organic_realized_pnl_usd > 0 &&
+        t.bought_token_amount > 0 &&
+        !t.dev_handoff_detected &&
+        t.token_mint.length >= 32 &&
+        t.token_mint.length <= 44 &&
+        !isQuoteOrStableAsset(t.token_mint, t.symbol),
+    )
+    .sort((a, b) => b.organic_realized_pnl_usd - a.organic_realized_pnl_usd);
+
+  const top = candidates[0];
+  if (!top) return null;
+  return {
+    mint: top.token_mint,
+    symbol: top.symbol || `${top.token_mint.slice(0, 4)}...${top.token_mint.slice(-4)}`,
+    organicPnlUsd: top.organic_realized_pnl_usd,
   };
 }

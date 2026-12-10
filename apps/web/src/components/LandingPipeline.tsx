@@ -23,7 +23,7 @@ const PIPELINE_STEPS: readonly PipelineStep[] = [
     summary:
       "Start with a Base58 Solana address, a resolved .sol identity, or a viral PnL screenshot from Axiom, Photon, BullX, Trojan, GMGN, or fomo.family.",
     rows: [
-      { key: "Input", value: "kolwhale.sol (DEhkPX...6QKJ)" },
+      { key: "Input", value: "Naruza (6kbwsK...8322)" },
       { key: "Screenshot Platform", value: "Axiom (96% confidence)" },
       { key: "Claimed PnL", value: "+$1,120,450.00" },
     ],

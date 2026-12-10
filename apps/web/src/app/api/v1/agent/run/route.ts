@@ -3,6 +3,7 @@ import {
   getKolRegistryStats,
   resolveSolanaIdentityWithRegistry,
 } from "@/lib/kol-registry";
+import { selectCopyTargetToken } from "@voucha/core";
 import { formatGroundedForensicReport } from "@voucha/mcp";
 import {
   deriveVouchaVerdictPda,
@@ -27,10 +28,12 @@ async function fetchLiveBoundedJupiterQuote(
   requestedSol: number,
   maxSolCap = 0.05,
   slippageBps = 150,
+  targetToken?: { mint: string; symbol: string } | null,
 ): Promise<AgentJupiterQuote | null> {
+  if (!targetToken) return null;
   const boundedSol = Math.min(Math.max(0.001, requestedSol), maxSolCap);
   const lamports = Math.round(boundedSol * 1e9);
-  const url = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${USDC_MAINNET}&amount=${lamports}&slippageBps=${slippageBps}`;
+  const url = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${encodeURIComponent(targetToken.mint)}&amount=${lamports}&slippageBps=${slippageBps}`;
   try {
     const resp = await fetch(url, {
       headers: { Accept: "application/json" },
@@ -44,12 +47,14 @@ async function fetchLiveBoundedJupiterQuote(
       routePlan?: unknown[];
     };
     const outAtomic = Number(data.outAmount ?? "0");
+    if (!Number.isFinite(outAtomic) || outAtomic <= 0) return null;
+    const uiVal = outAtomic / 1e6;
     return {
       requestedSol,
       boundedSol,
-      outputMint: USDC_MAINNET,
-      outputSymbol: "USDC",
-      outAmountUi: (outAtomic / 1e6).toFixed(4),
+      outputMint: targetToken.mint,
+      outputSymbol: targetToken.symbol,
+      outAmountUi: uiVal >= 1000 ? uiVal.toLocaleString("en-US", { maximumFractionDigits: 2 }) : uiVal.toFixed(4),
       slippageBps: data.slippageBps ?? slippageBps,
       priceImpactLabel: fmtImpactPct(data.priceImpactPct),
       routeCount: Array.isArray(data.routePlan) ? data.routePlan.length : 1,
@@ -188,12 +193,14 @@ export async function POST(request: NextRequest) {
       verdictPda = null;
     }
 
+    const copyTarget = audit.copy_trade_gate === "ALLOW" ? selectCopyTargetToken(audit) : null;
     const jupiterQuote =
-      audit.copy_trade_gate === "ALLOW"
+      audit.copy_trade_gate === "ALLOW" && copyTarget
         ? await fetchLiveBoundedJupiterQuote(
             plan.tradeAmountSol,
             Math.min(0.05, body.maxSol ?? 0.05),
             plan.slippageBps,
+            copyTarget,
           )
         : null;
 

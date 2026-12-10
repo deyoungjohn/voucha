@@ -36,7 +36,32 @@ function makeWalletData(wallet: string, holdMs: number, unfunded = false): Walle
         totalSellUsd: 60000,
       },
     ],
-    transfers: { items: [], pagesFetched: 1, truncated: false, nextCursor: null },
+    transfers: {
+      items: unfunded
+        ? [
+            {
+              id: "xf_seed_1",
+              blockNumber: 299990,
+              blockTimestampMs: 1_764_699_900_000,
+              blockTimestampIso: "2026-12-02T11:58:20Z",
+              txHash: "sig_seed_1",
+              direction: "in",
+              tokenAddress: "MintTest",
+              amount: 100000,
+              amountRaw: "100000000000",
+              decimals: 6,
+              fromAddress: "PromoterSeeder9999999999999999999999999999",
+              toAddress: wallet,
+              counterpartyAddress: "PromoterSeeder9999999999999999999999999999",
+              name: "Test",
+              symbol: "TST",
+            },
+          ]
+        : [],
+      pagesFetched: 1,
+      truncated: false,
+      nextCursor: null,
+    },
     trades: {
       items: [
         {

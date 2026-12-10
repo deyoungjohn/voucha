@@ -1,3 +1,4 @@
+import { selectCopyTargetToken } from "@voucha/core";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -586,20 +587,42 @@ export async function executeAutonomousBoundedSwap(params: {
     });
   }
 
-  // Guardrail 2: Paper / Simulation Mode (live Jupiter quote, 0 SOL spent)
+  // Guardrail 1b: Identify the verified trader's actual top organic non-stable token to mirror
+  const copyTarget = selectCopyTargetToken(audit);
+  if (!copyTarget) {
+    return recordAgentExecution({
+      userId,
+      actionType: "POLICY_REFUSAL",
+      walletAddress: audit.wallet_address,
+      displayName,
+      verdict: audit.verdict,
+      solAmount: 0,
+      outputSummary: "0 SOL risked — no eligible organic token to mirror",
+      status: "REFUSED",
+      receiptHash,
+      reason: `Refused autonomous copy execution: ${displayName} has no eligible non-stable organic token position to mirror.`,
+    });
+  }
+
+  // Guardrail 2: Paper / Simulation Mode (live Jupiter quote for trader's token, 0 SOL spent)
   const slippageBps = Math.min(300, Math.max(50, Math.round(params.slippageBps ?? 150)));
   const lamports = Math.round(boundedSol * LAMPORTS_PER_SOL);
   if (params.executionMode === "paper") {
-    let outUsdc = "0.0000";
+    let outFormatted = "quoted";
     try {
-      const qUrl = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${USDC_MAINNET}&amount=${lamports}&slippageBps=${slippageBps}`;
+      const qUrl = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${encodeURIComponent(copyTarget.mint)}&amount=${lamports}&slippageBps=${slippageBps}`;
       const qResp = await fetch(qUrl, {
         headers: { Accept: "application/json" },
         signal: AbortSignal.timeout(8_000),
       });
       if (qResp.ok) {
         const qJson = (await qResp.json()) as { outAmount?: string };
-        outUsdc = (Number(qJson.outAmount ?? "0") / 1e6).toFixed(4);
+        const rawOut = Number(qJson.outAmount ?? "0") / 1e6;
+        if (Number.isFinite(rawOut) && rawOut > 0) {
+          outFormatted = rawOut >= 1000
+            ? rawOut.toLocaleString("en-US", { maximumFractionDigits: 2 })
+            : rawOut.toFixed(4);
+        }
       }
     } catch {
       // keep fallback
@@ -611,10 +634,10 @@ export async function executeAutonomousBoundedSwap(params: {
       displayName,
       verdict: audit.verdict,
       solAmount: 0,
-      outputSummary: `Paper Simulated: ${boundedSol} SOL -> ${outUsdc} USDC (0 SOL spent)`,
+      outputSummary: `Paper Simulated: ${boundedSol} SOL -> ${outFormatted} ${copyTarget.symbol} (mirroring ${displayName}, 0 SOL spent)`,
       status: "CONFIRMED",
       receiptHash,
-      reason: `Paper Mode simulation passed live CoinGecko Dual-Gate (${(audit.organic_profit_ratio * 100).toFixed(1)}% organic profit) and priced a real Jupiter v6 route with 0 SOL risked.`,
+      reason: `Paper Mode simulation passed live CoinGecko Dual-Gate (${(audit.organic_profit_ratio * 100).toFixed(1)}% organic profit) and priced a live Jupiter v6 route mirroring ${displayName}'s top organic token (${copyTarget.symbol}) with 0 SOL risked.`,
     });
   }
 
@@ -652,8 +675,8 @@ export async function executeAutonomousBoundedSwap(params: {
       );
     }
 
-    // Stage 5: Live Jupiter v6 Quote + Swap Tx -> Autonomous Sign + HTTP Broadcast
-    const quoteUrl = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${USDC_MAINNET}&amount=${lamports}&slippageBps=${slippageBps}`;
+    // Stage 5: Live Jupiter v6 Quote + Swap Tx mirroring trader's top organic token -> Autonomous Sign + HTTP Broadcast
+    const quoteUrl = `https://lite-api.jup.ag/swap/v1/quote?inputMint=${SOL_MINT}&outputMint=${encodeURIComponent(copyTarget.mint)}&amount=${lamports}&slippageBps=${slippageBps}`;
     const quoteResp = await fetch(quoteUrl, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(10_000),
@@ -698,12 +721,15 @@ export async function executeAutonomousBoundedSwap(params: {
     });
     await confirmTransactionHttp(connection, signature, rawSigned);
 
-    const outUsdc = (Number(quoteResponse.outAmount ?? "0") / 1e6).toFixed(4);
+    const outVal = Number(quoteResponse.outAmount ?? "0") / 1e6;
+    const outFormatted = outVal >= 1000
+      ? outVal.toLocaleString("en-US", { maximumFractionDigits: 2 })
+      : outVal.toFixed(4);
     return await finalizeSpendReservation(reservation.reservationId, {
-      outputSummary: `${boundedSol} SOL -> ${outUsdc} USDC via Jupiter`,
+      outputSummary: `${boundedSol} SOL -> ${outFormatted} ${copyTarget.symbol} via Jupiter (mirroring ${displayName})`,
       txSignature: signature,
       explorerUrl: explorerTxUrl(signature, network),
-      reason: `Verified ${displayName} (${(audit.organic_profit_ratio * 100).toFixed(1)}% real profit) and executed bounded ${boundedSol} SOL swap autonomously.`,
+      reason: `Verified ${displayName} (${(audit.organic_profit_ratio * 100).toFixed(1)}% organic profit) and mirrored ${copyTarget.symbol} with bounded ${boundedSol} SOL size via Jupiter.`,
     });
   } catch (err) {
     await rollbackSpendReservation(
