@@ -315,33 +315,35 @@ async function extractClaimWithFallbackChain(
     .filter(Boolean);
   const oModels = orChain.length > 0 ? orChain : DEFAULT_OPENROUTER_MODELS;
 
-  // Wave 1: Race primary OpenRouter (NVIDIA Nemotron VL) + primary Google (Gemma 4 26B) in parallel!
+  // Wave 1: Race top 2 OpenRouter vision models in parallel (primary provider)
   const wave1: Array<{ label: string; run: () => Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> }> = [];
-  if (openRouterKey && oModels[0]) {
-    const m = oModels[0];
-    wave1.push({ label: `openrouter:${m}`, run: () => extractWithOpenRouterModel(m, dataUrl, openRouterKey) });
-  }
-  if (geminiKey && gModels[0]) {
-    const m = gModels[0];
-    wave1.push({ label: `google:${m}`, run: () => extractWithGoogleModel(m, cleanBase64, mimeType, geminiKey) });
+  if (openRouterKey) {
+    for (const m of oModels.slice(0, 2)) {
+      wave1.push({ label: `openrouter:${m}`, run: () => extractWithOpenRouterModel(m, dataUrl, openRouterKey) });
+    }
   }
   const hit1 = await raceProviders(wave1, attempts);
   if (hit1) return { claim: hit1.claim, provider: hit1.provider, attempts };
 
-  // Wave 2: Race backup OpenRouter (Nemotron Nano Omni) + backup Google (Gemma 4 31B / Gemini 3 Flash)
+  // Wave 2: Race remaining OpenRouter vision models
   const wave2: Array<{ label: string; run: () => Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> }> = [];
   if (openRouterKey) {
-    for (const m of oModels.slice(1, 3)) {
+    for (const m of oModels.slice(2, 4)) {
       wave2.push({ label: `openrouter:${m}`, run: () => extractWithOpenRouterModel(m, dataUrl, openRouterKey) });
-    }
-  }
-  if (geminiKey) {
-    for (const m of gModels.slice(1, 3)) {
-      wave2.push({ label: `google:${m}`, run: () => extractWithGoogleModel(m, cleanBase64, mimeType, geminiKey) });
     }
   }
   const hit2 = await raceProviders(wave2, attempts);
   if (hit2) return { claim: hit2.claim, provider: hit2.provider, attempts };
+
+  // Wave 3 (last resort only if OpenRouter unavailable/exhausted and Gemini not disabled)
+  if (geminiKey && process.env.DISABLE_GEMINI_API !== "true") {
+    const wave3: Array<{ label: string; run: () => Promise<{ claim: ExtractedScreenshotClaim | null; error?: string }> }> = [];
+    for (const m of gModels.slice(0, 2)) {
+      wave3.push({ label: `google:${m}`, run: () => extractWithGoogleModel(m, cleanBase64, mimeType, geminiKey) });
+    }
+    const hit3 = await raceProviders(wave3, attempts);
+    if (hit3) return { claim: hit3.claim, provider: hit3.provider, attempts };
+  }
 
   return { claim: null, provider: null, attempts };
 }
