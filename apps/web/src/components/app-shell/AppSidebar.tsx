@@ -3,13 +3,21 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React, { useEffect, useRef, useState } from "react";
+import { usePrivy } from "@privy-io/react-auth";
+import { useWallets as useSolanaWallets } from "@privy-io/react-auth/solana";
 import { GlassMenu } from "@/components/liquid-glass/GlassMenu";
+import { usePrivyAvailable } from "@/components/PrivyClientProvider";
 import { ShellIcon } from "./icons";
 import { FOOTER_APP_NAV, MAIN_APP_NAV, type AppNavItem } from "./nav";
 import { SIDEBAR_COOKIE } from "./sidebar-cookie";
 
 function looksLikeSolanaAddress(value: string): boolean {
   return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value.trim());
+}
+
+function shortenAddress(addr: string, head = 4, tail = 4): string {
+  if (!addr || addr.length <= head + tail + 3) return addr;
+  return `${addr.slice(0, head)}...${addr.slice(-tail)}`;
 }
 
 function SidebarNavList({
@@ -60,31 +68,88 @@ function SidebarNavList({
   );
 }
 
-function NetworkStatusCard({
+function PrivyWalletStatusCard({
   collapsed,
   onNavigate,
 }: {
   collapsed: boolean;
   onNavigate?: () => void;
 }) {
+  const { ready, authenticated, user, login, logout } = usePrivy();
+  const { wallets: solWallets } = useSolanaWallets();
+  const [copied, setCopied] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const embeddedSolWallet =
+    solWallets.find((w) => w.standardWallet?.name?.toLowerCase().includes("privy")) ??
+    solWallets[0];
+  const emailLabel = user?.email?.address ?? user?.google?.email ?? null;
+  const walletAddr = embeddedSolWallet?.address ?? null;
+
+  const isConnected = ready && authenticated;
+  const dotColor = !ready
+    ? "var(--warn)"
+    : isConnected
+      ? "var(--verified)"
+      : "var(--ink-muted)";
+
+  const pillTitle = !ready
+    ? "Connecting..."
+    : isConnected
+      ? walletAddr
+        ? shortenAddress(walletAddr, 4, 4)
+        : emailLabel ?? "Wallet Connected"
+      : "Connect Wallet";
+
+  const pillSub = !ready
+    ? "Checking session"
+    : isConnected
+      ? emailLabel && walletAddr
+        ? emailLabel
+        : "Connected · Solana"
+      : "Not connected";
+
+  const handleCopy = () => {
+    if (!walletAddr) return;
+    void navigator.clipboard?.writeText(walletAddr);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleLogout = async (close: () => void) => {
+    setLoggingOut(true);
+    try {
+      await logout();
+      await fetch("/api/v1/agent/settings/privy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "disconnect" }),
+      }).catch(() => undefined);
+      close();
+      onNavigate?.();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   return (
     <GlassMenu
       placement="up-left"
-      ariaLabel="Network and runtime info"
+      ariaLabel="Wallet connection and account menu"
       trigger={({ open, toggle }) => (
         <button
           type="button"
-          onClick={toggle}
+          onClick={isConnected || !ready ? toggle : () => login()}
           aria-expanded={open}
-          title={collapsed ? "Solana Mainnet · 20 Launchpads" : undefined}
+          title={collapsed ? `${pillTitle} (${pillSub})` : undefined}
           className={`shell-account-btn ${collapsed ? "shell-account-btn-collapsed" : ""}`}
         >
-          <span className="status-dot" style={{ background: "var(--verified)", flexShrink: 0 }} />
+          <span className="status-dot" style={{ background: dotColor, flexShrink: 0 }} />
           {!collapsed && (
             <>
               <span className="shell-account-meta">
-                <span className="shell-account-title">Solana Mainnet</span>
-                <span className="shell-account-sub">Data by CoinGecko API</span>
+                <span className="shell-account-title">{pillTitle}</span>
+                <span className="shell-account-sub">{pillSub}</span>
               </span>
               <ShellIcon name="chevronUp" size={15} />
             </>
@@ -95,31 +160,119 @@ function NetworkStatusCard({
       {({ close }) => (
         <div>
           <div className="shell-popover-row">
-            <span>Network</span>
-            <span style={{ color: "#4ade80", fontWeight: 500 }}>Solana Mainnet</span>
+            <span>Status</span>
+            <span style={{ color: isConnected ? "#4ade80" : "var(--ink-secondary)", fontWeight: 500 }}>
+              {isConnected ? "Connected" : "Disconnected"}
+            </span>
           </div>
+          {walletAddr && (
+            <div className="shell-popover-row">
+              <span>Wallet</span>
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="mono"
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  color: "var(--ink)",
+                  fontSize: "12px",
+                  cursor: "pointer",
+                  fontWeight: 500,
+                }}
+                title="Copy Solana address"
+              >
+                {copied ? "Copied!" : shortenAddress(walletAddr, 6, 4)}
+              </button>
+            </div>
+          )}
+          {emailLabel && (
+            <div className="shell-popover-row">
+              <span>Account</span>
+              <span style={{ fontWeight: 500, maxWidth: "140px", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {emailLabel}
+              </span>
+            </div>
+          )}
           <div className="shell-popover-row">
-            <span>Launchpads</span>
-            <span style={{ fontWeight: 500 }}>20 Indexed</span>
+            <span>Data</span>
+            <span style={{ fontWeight: 500 }}>CoinGecko API</span>
           </div>
-          <div className="shell-popover-row">
-            <span>Data Source</span>
-            <span style={{ fontWeight: 500 }}>Data by CoinGecko API</span>
-          </div>
-          <Link
-            href="/app/developers"
-            onClick={() => {
-              close();
-              onNavigate?.();
-            }}
-            className="btn btn-sm"
-            style={{ width: "100%", marginTop: "10px" }}
-          >
-            API &amp; Bot Docs
-          </Link>
+
+          {!isConnected ? (
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                login();
+              }}
+              className="btn btn-primary btn-sm"
+              style={{ width: "100%", marginTop: "10px" }}
+            >
+              Sign In / Connect Wallet
+            </button>
+          ) : (
+            <div style={{ display: "flex", gap: "8px", marginTop: "10px" }}>
+              <Link
+                href="/app/settings"
+                onClick={() => {
+                  close();
+                  onNavigate?.();
+                }}
+                className="btn btn-sm"
+                style={{ flex: 1 }}
+              >
+                Settings
+              </Link>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void handleLogout(close)}
+                className="btn btn-sm"
+                style={{ flex: 1, color: "#f87171" }}
+              >
+                {loggingOut ? "..." : "Sign Out"}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </GlassMenu>
+  );
+}
+
+function WalletStatusCard({
+  collapsed,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  onNavigate?: () => void;
+}) {
+  const privyAvailable = usePrivyAvailable();
+  if (privyAvailable) {
+    return <PrivyWalletStatusCard collapsed={collapsed} onNavigate={onNavigate} />;
+  }
+
+  return (
+    <Link
+      href="/app/settings"
+      onClick={onNavigate}
+      title={collapsed ? "Connect Wallet" : undefined}
+      className={`shell-account-btn ${collapsed ? "shell-account-btn-collapsed" : ""}`}
+      style={{ textDecoration: "none" }}
+    >
+      <span className="status-dot" style={{ background: "var(--ink-muted)", flexShrink: 0 }} />
+      {!collapsed && (
+        <>
+          <span className="shell-account-meta">
+            <span className="shell-account-title">Connect Wallet</span>
+            <span className="shell-account-sub">Not connected</span>
+          </span>
+          <ShellIcon name="chevronUp" size={15} />
+        </>
+      )}
+    </Link>
   );
 }
 
@@ -245,10 +398,10 @@ function SidebarBody({
         )}
       </div>
 
-      {/* Bottom Footer Nav & Liquid Glass Network Menu */}
+      {/* Bottom Footer Nav & Wallet Connection Pill */}
       <div className="shell-sidebar-bottom">
         <SidebarNavList items={FOOTER_APP_NAV} collapsed={collapsed} onNavigate={onNavigate} />
-        <NetworkStatusCard collapsed={collapsed} onNavigate={onNavigate} />
+        <WalletStatusCard collapsed={collapsed} onNavigate={onNavigate} />
       </div>
     </div>
   );
@@ -258,86 +411,75 @@ export function AppSidebar({ initialCollapsed }: { initialCollapsed: boolean }) 
   const [collapsed, setCollapsed] = useState(initialCollapsed);
 
   const toggle = () => {
-    const next = !collapsed;
-    setCollapsed(next);
-    document.cookie = `${SIDEBAR_COOKIE}=${next ? "collapsed" : "open"}; path=/; max-age=31536000; samesite=lax`;
+    setCollapsed((prev) => {
+      const next = !prev;
+      document.cookie = `${SIDEBAR_COOKIE}=${next ? "collapsed" : "expanded"}; path=/; max-age=${
+        60 * 60 * 24 * 365
+      }; SameSite=Lax`;
+      return next;
+    });
   };
 
   return (
-    <aside className="shell-desktop-aside">
-      <div
-        className={`shell-floating-sidebar ${
-          collapsed ? "shell-floating-sidebar-collapsed" : ""
-        }`}
-      >
-        <SidebarBody collapsed={collapsed} onToggle={toggle} />
-      </div>
+    <aside
+      aria-label="Primary application sidebar"
+      className={`shell-sidebar ${collapsed ? "shell-sidebar-collapsed" : ""}`}
+    >
+      <SidebarBody collapsed={collapsed} onToggle={toggle} />
     </aside>
   );
 }
 
 export function MobileAppNav() {
-  const [open, setOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
-    const mq = window.matchMedia("(min-width: 860px)");
-    if (mq.matches) setOpen(false);
-    const onChange = (e: MediaQueryListEvent) => {
-      if (e.matches) setOpen(false);
-    };
+    if (!drawerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") setDrawerOpen(false);
     };
-    mq.addEventListener("change", onChange);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      mq.removeEventListener("change", onChange);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [drawerOpen]);
 
   return (
-    <div className="shell-mobile-bar-wrap">
-      <div className="shell-mobile-bar">
-        <Link href="/" className="shell-brand-link" aria-label="Voucha Home">
+    <>
+      <header className="shell-mobile-bar">
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          aria-label="Open navigation menu"
+          aria-expanded={drawerOpen}
+          className="shell-icon-btn"
+        >
+          <ShellIcon name="menu" size={18} />
+        </button>
+
+        <Link href="/app" className="shell-brand-link" aria-label="Voucha Agent">
           <span className="logo-tile">
             <img src="/voucha.svg" alt="" />
           </span>
           <span className="shell-brand-name">Voucha</span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Open menu"
-          aria-expanded={open}
-          className="shell-icon-btn"
-        >
-          <ShellIcon name="menu" size={18} />
-        </button>
-      </div>
 
-      {open && (
-        <div
-          className="shell-drawer-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Navigation menu"
-        >
-          <div className="shell-drawer-scrim" onClick={() => setOpen(false)} />
-          <div className="shell-drawer-panel">
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              aria-label="Close menu"
-              className="shell-icon-btn shell-drawer-close"
-            >
-              <ShellIcon name="close" size={16} />
-            </button>
-            <SidebarBody collapsed={false} onNavigate={() => setOpen(false)} />
+        <Link href="/app/settings" className="shell-icon-btn" aria-label="Agent Settings">
+          <ShellIcon name="settings" size={17} />
+        </Link>
+      </header>
+
+      {drawerOpen && (
+        <div className="shell-drawer-backdrop" onClick={() => setDrawerOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="shell-drawer-panel"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <SidebarBody collapsed={false} onNavigate={() => setDrawerOpen(false)} />
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
