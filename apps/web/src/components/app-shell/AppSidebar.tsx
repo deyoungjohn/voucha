@@ -80,11 +80,13 @@ function PrivyWalletStatusCard({
   const [copied, setCopied] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const embeddedSolWallet =
-    solWallets.find((w) => w.standardWallet?.name?.toLowerCase().includes("privy")) ??
-    solWallets[0];
+  const externalSolWallet = solWallets.find(
+    (w) => !w.standardWallet?.name?.toLowerCase().includes("privy"),
+  );
+  const activeSolWallet = externalSolWallet ?? solWallets[0];
+  const walletName = activeSolWallet?.standardWallet?.name ?? null;
   const emailLabel = user?.email?.address ?? user?.google?.email ?? null;
-  const walletAddr = embeddedSolWallet?.address ?? null;
+  const walletAddr = activeSolWallet?.address ?? null;
 
   const isConnected = ready && authenticated;
   const dotColor = !ready
@@ -104,9 +106,11 @@ function PrivyWalletStatusCard({
   const pillSub = !ready
     ? "Checking session"
     : isConnected
-      ? emailLabel && walletAddr
-        ? emailLabel
-        : "Connected · Solana"
+      ? externalSolWallet && walletName
+        ? `${walletName} · Solana`
+        : emailLabel && walletAddr
+          ? emailLabel
+          : "Connected · Solana"
       : "Not connected";
 
   const handleCopy = () => {

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { Component, createContext, useContext } from "react";
+import React, { Component, createContext, useContext, useMemo } from "react";
 import { PrivyProvider } from "@privy-io/react-auth";
+import { toSolanaWalletConnectors } from "@privy-io/react-auth/solana";
 
 const PrivyAvailabilityContext = createContext(false);
 
@@ -46,6 +47,15 @@ export function PrivyClientProvider({
 }) {
   const resolvedAppId = (appId ?? process.env.NEXT_PUBLIC_PRIVY_APP_ID ?? "").trim();
 
+  // Detect installed Solana Wallet Standard extensions (Phantom, Solflare, Backpack, etc.)
+  const solanaConnectors = useMemo(
+    () =>
+      toSolanaWalletConnectors({
+        shouldAutoConnect: true,
+      }),
+    [],
+  );
+
   if (!isValidPrivyAppId(resolvedAppId)) {
     return (
       <PrivyAvailabilityContext.Provider value={false}>
@@ -66,12 +76,25 @@ export function PrivyClientProvider({
         <PrivyProvider
           appId={resolvedAppId}
           config={{
-            loginMethods: ["email", "google", "passkey", "wallet"],
+            loginMethods: ["wallet", "email", "google", "passkey"],
             appearance: {
               theme: "dark",
               accentColor: "#6366f1",
               walletChainType: "solana-only",
-              showWalletLoginFirst: false,
+              showWalletLoginFirst: true,
+              walletList: [
+                "phantom",
+                "solflare",
+                "backpack",
+                "jupiter",
+                "detected_solana_wallets",
+                "wallet_connect_qr_solana",
+              ],
+            },
+            externalWallets: {
+              solana: {
+                connectors: solanaConnectors,
+              },
             },
             embeddedWallets: {
               solana: {
