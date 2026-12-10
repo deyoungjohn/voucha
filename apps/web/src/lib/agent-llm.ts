@@ -71,12 +71,13 @@ export interface AgentReasoningOutput {
 const SOLANA_ADDR_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/;
 const SOLANA_ADDR_GLOBAL_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
 const SOL_DOMAIN_GLOBAL_RE = /\b([a-z0-9][a-z0-9-_]{0,62}\.sol)\b/gi;
-const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
-const OPENROUTER_MODELS = [
-  "google/gemini-2.5-flash-lite",
-  "openai/gpt-4o-mini",
+const DEFAULT_OPENROUTER_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
+  "qwen/qwen3-32b:free",
+  "openai/gpt-4o-mini",
+  "google/gemma-3-27b-it:free",
 ];
+const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite"];
 
 export function fmtUsdStrict(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
@@ -166,100 +167,168 @@ function parseJsonSafe<T>(rawText: string): T | null {
   }
 }
 
+async function callOpenAiCompatibleJson<T>(params: {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  labelPrefix: string;
+  prompt: string;
+  responseSchema: Record<string, unknown>;
+  timeoutMs: number;
+  temperature: number;
+  extraHeaders?: Record<string, string>;
+}): Promise<{ data: T | null; model: string | null }> {
+  const endpoint = `${params.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const systemPrompt = `Return ONLY a single valid JSON object (no markdown fences, no commentary) matching this schema: ${JSON.stringify(params.responseSchema)}`;
+
+  // Some free-tier models reject response_format: json_object with HTTP 400; retry cleanly without it.
+  for (const useResponseFormat of [true, false]) {
+    try {
+      const payload: Record<string, unknown> = {
+        model: params.model,
+        temperature: params.temperature,
+        max_tokens: 1100,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: params.prompt },
+        ],
+      };
+      if (useResponseFormat) {
+        payload.response_format = { type: "json_object" };
+      }
+
+      const resp = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${params.apiKey}`,
+          ...(params.extraHeaders ?? {}),
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(params.timeoutMs),
+      });
+
+      if (!resp.ok) {
+        if (useResponseFormat && resp.status === 400) {
+          continue;
+        }
+        const errSnippet = await resp.text().catch(() => "");
+        console.error(
+          `[agent-llm] ${params.labelPrefix}:${params.model} HTTP ${resp.status}: ${errSnippet.slice(0, 180)}`,
+        );
+        return { data: null, model: null };
+      }
+
+      const json = (await resp.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const rawText = json.choices?.[0]?.message?.content?.trim();
+      if (!rawText) return { data: null, model: null };
+      const parsed = parseJsonSafe<T>(rawText);
+      if (parsed) {
+        return { data: parsed, model: `${params.labelPrefix}:${params.model}` };
+      }
+      return { data: null, model: null };
+    } catch (err) {
+      console.error(
+        `[agent-llm] ${params.labelPrefix}:${params.model} error:`,
+        err instanceof Error ? err.message : String(err),
+      );
+      return { data: null, model: null };
+    }
+  }
+  return { data: null, model: null };
+}
+
 async function callGeminiStructuredJson<T>(params: {
   prompt: string;
   responseSchema: Record<string, unknown>;
   timeoutMs?: number;
   temperature?: number;
 }): Promise<{ data: T | null; model: string | null }> {
-  const apiKey = (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY)?.trim();
-  if (apiKey) {
+  const timeoutMs = params.timeoutMs ?? 12_000;
+  const temperature = params.temperature ?? 0.15;
+
+  // Primary: OpenRouter (supports OPENROUTER_AGENT_MODELS comma-separated override)
+  const orKey = process.env.OPENROUTER_API_KEY?.trim();
+  if (orKey) {
+    const customOrModels = (process.env.OPENROUTER_AGENT_MODELS?.trim() || "")
+      .split(",")
+      .map((m) => m.trim())
+      .filter(Boolean);
+    const orModels = customOrModels.length > 0 ? customOrModels : DEFAULT_OPENROUTER_MODELS;
+    for (const model of orModels) {
+      const res = await callOpenAiCompatibleJson<T>({
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: orKey,
+        model,
+        labelPrefix: "openrouter",
+        prompt: params.prompt,
+        responseSchema: params.responseSchema,
+        timeoutMs,
+        temperature,
+        extraHeaders: {
+          "HTTP-Referer": "https://voucha.incepture.dev",
+          "X-Title": "Voucha Agent",
+        },
+      });
+      if (res.data) return res;
+    }
+  }
+
+  // Secondary: Optional OpenAI / Groq / Together OpenAI-compatible endpoint
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (openAiKey) {
+    const baseUrl = process.env.OPENAI_BASE_URL?.trim() || "https://api.openai.com/v1";
+    const model = process.env.OPENAI_MODEL?.trim() || "gpt-4o-mini";
+    const res = await callOpenAiCompatibleJson<T>({
+      baseUrl,
+      apiKey: openAiKey,
+      model,
+      labelPrefix: "openai",
+      prompt: params.prompt,
+      responseSchema: params.responseSchema,
+      timeoutMs,
+      temperature,
+    });
+    if (res.data) return res;
+  }
+
+  // Last-resort fallback: Google AI Studio only if no OpenRouter/OpenAI key succeeded
+  const geminiKey = (process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY)?.trim();
+  if (geminiKey && process.env.DISABLE_GEMINI_API !== "true") {
     for (const model of GEMINI_MODELS) {
       try {
         const resp = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               contents: [{ parts: [{ text: params.prompt }] }],
               generationConfig: {
-                temperature: params.temperature ?? 0.15,
+                temperature,
                 maxOutputTokens: 1200,
                 responseMimeType: "application/json",
                 responseSchema: params.responseSchema,
-                // Disable thinking budget so Gemini 2.5 Flash returns structured JSON in ~1s without truncating
                 thinkingConfig: { thinkingBudget: 0 },
               },
             }),
-            signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
+            signal: AbortSignal.timeout(timeoutMs),
           },
         );
-        if (!resp.ok) {
-          const errSnippet = await resp.text().catch(() => "");
-          console.error(
-            `[agent-llm] Gemini ${model} HTTP ${resp.status}: ${errSnippet.slice(0, 200)}`,
-          );
-          continue;
-        }
+        if (!resp.ok) continue;
         const json = (await resp.json()) as {
           candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
         };
         const rawText = json.candidates?.[0]?.content?.parts
-          ?.map((p) => p.text ?? "")
+          ?.map((part) => part.text ?? "")
           .join("")
           .trim();
         if (!rawText) continue;
         const parsed = parseJsonSafe<T>(rawText);
         if (parsed) {
           return { data: parsed, model };
-        }
-      } catch (err) {
-        console.error(
-          `[agent-llm] Gemini ${model} error:`,
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    }
-  }
-
-  // Fallback to OpenRouter structured JSON if Gemini key is unavailable or rate-limited
-  const orKey = process.env.OPENROUTER_API_KEY?.trim();
-  if (orKey) {
-    for (const model of OPENROUTER_MODELS) {
-      try {
-        const resp = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${orKey}`,
-            "HTTP-Referer": "https://voucha.incepture.dev",
-            "X-Title": "Voucha Agent",
-          },
-          body: JSON.stringify({
-            model,
-            temperature: params.temperature ?? 0.15,
-            max_tokens: 1000,
-            response_format: { type: "json_object" },
-            messages: [
-              {
-                role: "system",
-                content: `Return ONLY valid JSON matching this schema: ${JSON.stringify(params.responseSchema)}`,
-              },
-              { role: "user", content: params.prompt },
-            ],
-          }),
-          signal: AbortSignal.timeout(params.timeoutMs ?? 12_000),
-        });
-        if (!resp.ok) continue;
-        const json = (await resp.json()) as {
-          choices?: Array<{ message?: { content?: string } }>;
-        };
-        const rawText = json.choices?.[0]?.message?.content?.trim();
-        if (!rawText) continue;
-        const parsed = parseJsonSafe<T>(rawText);
-        if (parsed) {
-          return { data: parsed, model: `openrouter:${model}` };
         }
       } catch {
         continue;
